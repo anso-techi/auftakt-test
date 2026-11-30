@@ -1,0 +1,196 @@
+# Baut „Auftakt Test“ für Windows aus einem Branch dieses Forks.
+#
+# Lebt nur im Fork anso-techi/auftakt-test (nie im Hauptrepo) und wird von Hand oder von
+# Claude gestartet. Ergebnis ist ein Installer als Artifact des Laufs. Es gibt kein Release,
+# also kann keine echte Auftakt-Installation diese Version je als Update angeboten bekommen.
+#
+# Die Test-App läuft auf einem Arbeitsrechner NEBEN der echten Installation. Was sie davon
+# trennt, und wo es geprüft wird:
+#   Name `auftakt-test`      → eigener Datenordner %APPDATA%\auftakt-test   (Build + Probelauf)
+#   appId/productName        → eigener Installationsordner und Deinstallationseintrag (Build)
+#   Port 4417                → nie der Server der echten App auf 4317     (Build + Probelauf)
+#   keine Sicherungen        → verdrängt nie die echten Sicherungen        (Build + Probelauf)
+#   Updater → dieser Fork    → hat keine Releases, findet also nie etwas   (Build)
+#   orangener Rahmen, Titel  → unverwechselbar                            (Build)
+# Die Quelltext-Änderungen macht .github/test-build/variant.mjs; jede muss genau einmal passen.
+
+name: Testversion (Auftakt Test, Windows)
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: Branch, der als „Auftakt Test“ gebaut wird
+        required: true
+        default: main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-build-${{ inputs.branch }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+        working-directory: app
+    steps:
+      - name: Quelltext des Branches
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.branch }}
+          path: app
+
+      - name: Testvarianten-Skript (aus diesem Workflow-Stand)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: tools
+          sparse-checkout: .github/test-build
+
+      # Wie im Haupt-Workflow: better-sqlite3 braucht im Zweifel node-gyp mit distutils.
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.11'
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: app/.nvmrc
+          cache: npm
+          cache-dependency-path: |
+            app/package-lock.json
+            app/server/package-lock.json
+            app/client/package-lock.json
+
+      - name: Abhängigkeiten
+        run: |
+          npm ci
+          npm --prefix server ci
+          npm --prefix client ci
+
+      - name: Zur Testvariante machen
+        env:
+          TEST_BRANCH: ${{ inputs.branch }}
+          TEST_RUN: ${{ github.run_number }}
+        run: node ../tools/.github/test-build/variant.mjs
+
+      - name: Installer bauen
+        run: |
+          npm run build
+          npx electron-builder --win --publish never \
+            -c.extraMetadata.name=auftakt-test \
+            -c.appId=com.auftakt.app.test \
+            "-c.productName=Auftakt Test" \
+            "-c.nsis.shortcutName=Auftakt Test" \
+            '-c.nsis.artifactName=Auftakt-Test-Setup-${version}.${ext}' \
+            -c.publish.owner=anso-techi \
+            -c.publish.repo=auftakt-test
+
+      - name: Gebautes prüfen
+        run: |
+          node - <<'EOF'
+          const fs = require('fs');
+          const asar = require('@electron/asar');
+          const pack = 'release/win-unpacked/resources/app.asar';
+          const read = (p) => asar.extractFile(pack, p).toString('utf8');
+          const pkg = JSON.parse(read('package.json'));
+          const main = read('electron/dist/main.bundle.cjs');
+          const server = read('server/dist/index.mjs');
+          const html = read('client/dist/index.html');
+          const upd = fs.readFileSync('release/win-unpacked/resources/app-update.yml', 'utf8');
+          const exe = fs.readdirSync('release').filter((f) => /^Auftakt-Test-Setup-.*\.exe$/.test(f));
+          const checks = [
+            ['Name auftakt-test (Datenordner %APPDATA%\\auftakt-test)', pkg.name === 'auftakt-test'],
+            ['Port 4417', /AUFTAKT_PORT\)\s*\|\|\s*4417/.test(main)],
+            ['kein Port 4317 im Hauptprozess', !main.includes('4317')],
+            ['eigene Taskleisten-Kennung', main.includes('com.auftakt.app.test')],
+            ['Sicherungen abgeschaltet', server.includes('Auftakt Test legt keine Sicherungen an.')],
+            ['Updater zeigt auf den Fork', /owner:\s*anso-techi/.test(upd) && /repo:\s*auftakt-test/.test(upd)],
+            ['TESTVERSION-Schild', html.includes('TESTVERSION') && html.includes('<title>Auftakt TEST</title>')],
+            ['genau ein Installer Auftakt-Test-Setup-*.exe', exe.length === 1],
+          ];
+          for (const [name, ok] of checks) console.log(`${ok ? 'ok   ' : 'FEHLT'} ${name}`);
+          if (!checks.every(([, ok]) => ok)) {
+            console.log('::error::Die Testvariante ist nicht sicher genug, kein Installer.');
+            process.exit(1);
+          }
+          EOF
+
+      # Probelauf wie auf dem Arbeitsrechner: installieren, eine Attrappe der ECHTEN App auf
+      # 4317 lauschen lassen, Test-App starten. Sie muss auf 4417 antworten, ihren eigenen
+      # Datenordner anlegen, die Attrappe nie anfragen und keine Sicherung schreiben.
+      - name: Probelauf neben einer „echten“ App
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $hits = Join-Path $env:RUNNER_TEMP 'echte-app-angefragt.txt'
+          $fakeJs = Join-Path $env:RUNNER_TEMP 'echte-app.js'
+          @'
+          const fs = require('fs');
+          require('http').createServer((q, s) => {
+            fs.appendFileSync(process.argv[2], q.method + ' ' + q.url + '\n');
+            s.end('{}');
+          }).listen(4317, '127.0.0.1');
+          '@ | Set-Content $fakeJs
+          $fake = Start-Process node -PassThru -WindowStyle Hidden -ArgumentList "`"$fakeJs`"", "`"$hits`""
+          # Erst weiter, wenn die Attrappe wirklich antwortet, sonst wäre „nie angefragt“ wertlos.
+          $up = $false
+          for ($i = 0; $i -lt 20 -and -not $up; $i++) {
+            try { $up = (Invoke-WebRequest 'http://127.0.0.1:4317/bereit' -UseBasicParsing -TimeoutSec 2).StatusCode -eq 200 } catch { Start-Sleep 1 }
+          }
+          if (-not $up) { throw 'Attrappe der echten App auf 4317 läuft nicht' }
+          Remove-Item $hits
+          $setup = (Get-ChildItem release -Filter 'Auftakt-Test-Setup-*.exe').FullName
+          Start-Process $setup -ArgumentList '/S' -Wait
+          $exe = Join-Path $env:LOCALAPPDATA 'Programs\Auftakt Test\Auftakt Test.exe'
+          if (-not (Test-Path $exe)) { throw "Nicht installiert unter $exe" }
+          $app = Start-Process $exe -PassThru
+          $ok = $false
+          for ($i = 0; $i -lt 90 -and -not $ok; $i++) {
+            try { $ok = (Invoke-WebRequest 'http://127.0.0.1:4417/api/health' -UseBasicParsing -TimeoutSec 2).StatusCode -eq 200 } catch { Start-Sleep 1 }
+          }
+          if (-not $ok) { throw 'Test-App antwortet nicht auf Port 4417' }
+          Start-Sleep 5
+          $bk = Join-Path $env:RUNNER_TEMP 'sicherung'
+          try { Invoke-WebRequest 'http://127.0.0.1:4417/api/backup' -Method Post -ContentType 'application/json' -Body (@{ dir = $bk } | ConvertTo-Json) -UseBasicParsing | Out-Null; $backupRan = $true } catch { $backupRan = $false }
+          $data = Join-Path $env:APPDATA 'auftakt-test'
+          Write-Host "Inhalt von ${data}:"; Get-ChildItem $data | Format-Table Name, Length
+          $fails = @()
+          if (-not (Test-Path (Join-Path $data 'seasons.json'))) { $fails += "kein seasons.json in $data" }
+          if (Test-Path (Join-Path $env:APPDATA 'auftakt')) { $fails += 'Datenordner %APPDATA%\auftakt der echten App wurde angelegt' }
+          if (Test-Path $hits) { $fails += "Test-App hat Port 4317 angefragt: $(Get-Content $hits -Raw)" }
+          if ($backupRan -or (Test-Path $bk)) { $fails += 'Test-App hat eine Sicherung geschrieben' }
+          Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
+          Get-Process 'Auftakt Test' -ErrorAction SilentlyContinue | Stop-Process -Force
+          Stop-Process -Id $fake.Id -Force -ErrorAction SilentlyContinue
+          if ($fails) { $fails | ForEach-Object { Write-Host "::error::$_" }; exit 1 }
+          Write-Host 'ok    Port 4417, eigener Datenordner, echte App nie angefragt, keine Sicherung'
+
+      - name: Installer hochladen
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: Auftakt-Test-Windows-${{ github.run_number }}
+          path: app/release/Auftakt-Test-Setup-*.exe
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Zusammenfassung
+        env:
+          TEST_BRANCH: ${{ inputs.branch }}
+        run: |
+          {
+            echo "## Auftakt Test #${GITHUB_RUN_NUMBER} ist fertig"
+            echo
+            echo "Branch \`${TEST_BRANCH}\`, Commit \`$(git rev-parse --short HEAD)\`."
+            echo
+            echo "1. Unten unter **Artifacts** „Auftakt-Test-Windows-${GITHUB_RUN_NUMBER}“ herunterladen und entpacken."
+            echo "2. \`Auftakt-Test-Setup-….exe\` ausführen (SmartScreen: „Weitere Informationen“ → „Trotzdem ausführen“)."
+            echo "3. Im Startmenü **Auftakt Test** öffnen. Orangener Rahmen = Testversion."
+            echo
+            echo "Die echte Auftakt-App und ihre Daten bleiben unberührt; beide können gleichzeitig laufen."
+          } >> "$GITHUB_STEP_SUMMARY"
