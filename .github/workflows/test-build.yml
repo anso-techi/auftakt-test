@@ -13,7 +13,9 @@
 #   kein Updater             → sucht und installiert nie ein Update        (Build)
 #     (Ziel zusätzlich dieser Fork, der keine Releases hat)
 #   orangener Rahmen, Titel  → unverwechselbar                            (Build)
+#   oranges Logo „TEST“      → in Taskleiste und Startmenü unverwechselbar (Probelauf)
 # Die Quelltext-Änderungen macht .github/test-build/variant.mjs; jede muss genau einmal passen.
+# Das Logo erzeugt .github/test-build/icons.mjs; der Bau setzt es statt build/icon.ico ein.
 
 name: Testversion (Auftakt Test, Windows)
 
@@ -86,6 +88,7 @@ jobs:
           npx electron-builder --win --publish never \
             -c.extraMetadata.name=auftakt-test \
             -c.appId=com.auftakt.app.test \
+            -c.win.icon=../tools/.github/test-build/icon.ico \
             "-c.productName=Auftakt Test" \
             "-c.nsis.shortcutName=Auftakt Test" \
             '-c.nsis.artifactName=Auftakt-Test-Setup-${version}.${ext}' \
@@ -153,6 +156,16 @@ jobs:
           Start-Process $setup -ArgumentList '/S' -Wait
           $exe = Join-Path $env:LOCALAPPDATA 'Programs\Auftakt Test\Auftakt Test.exe'
           if (-not (Test-Path $exe)) { throw "Nicht installiert unter $exe" }
+          # Das Logo, das Windows für die installierte App zeigt, muss das orange der Test-App sein, nicht das der echten.
+          Add-Type -AssemblyName System.Drawing
+          $icon = [System.Drawing.Icon]::ExtractAssociatedIcon($exe).ToBitmap()
+          $orange = 0
+          for ($x = 0; $x -lt $icon.Width; $x++) { for ($y = 0; $y -lt $icon.Height; $y++) {
+            $c = $icon.GetPixel($x, $y)
+            if ($c.R -gt 200 -and $c.G -gt 80 -and $c.G -lt 160 -and $c.B -lt 80) { $orange++ }
+          } }
+          $orangeShare = $orange / ($icon.Width * $icon.Height)
+          Write-Host ("Logo {0}x{1}: {2:P0} orange" -f $icon.Width, $icon.Height, $orangeShare)
           $app = Start-Process $exe -PassThru
           $ok = $false
           for ($i = 0; $i -lt 90 -and -not $ok; $i++) {
@@ -169,11 +182,12 @@ jobs:
           if (Test-Path (Join-Path $env:APPDATA 'auftakt')) { $fails += 'Datenordner %APPDATA%\auftakt der echten App wurde angelegt' }
           if (Test-Path $hits) { $fails += "Test-App hat Port 4317 angefragt: $(Get-Content $hits -Raw)" }
           if ($backupRan -or (Test-Path $bk)) { $fails += 'Test-App hat eine Sicherung geschrieben' }
+          if ($orangeShare -lt 0.1) { $fails += 'Test-App zeigt nicht das orange Logo' }
           Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
           Get-Process 'Auftakt Test' -ErrorAction SilentlyContinue | Stop-Process -Force
           Stop-Process -Id $fake.Id -Force -ErrorAction SilentlyContinue
           if ($fails) { $fails | ForEach-Object { Write-Host "::error::$_" }; exit 1 }
-          Write-Host 'ok    Port 4417, eigener Datenordner, echte App nie angefragt, keine Sicherung'
+          Write-Host 'ok    Port 4417, eigener Datenordner, echte App nie angefragt, keine Sicherung, oranges Logo'
 
       - name: Installer hochladen
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -194,7 +208,7 @@ jobs:
             echo
             echo "1. Unten unter **Artifacts** „Auftakt-Test-Windows-${GITHUB_RUN_NUMBER}“ herunterladen und entpacken."
             echo "2. \`Auftakt-Test-Setup-….exe\` ausführen (SmartScreen: „Weitere Informationen“ → „Trotzdem ausführen“)."
-            echo "3. Im Startmenü **Auftakt Test** öffnen. Orangener Rahmen = Testversion."
+            echo "3. Im Startmenü **Auftakt Test** öffnen. Oranges Logo und orangener Rahmen = Testversion."
             echo
             echo "Die echte Auftakt-App und ihre Daten bleiben unberührt; beide können gleichzeitig laufen."
           } >> "$GITHUB_STEP_SUMMARY"
