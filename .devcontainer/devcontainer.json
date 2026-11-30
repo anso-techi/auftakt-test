@@ -1,0 +1,17 @@
+// Auftakt im Browser ausprobieren, ohne Installation: ein privater Codespace mit Demodaten.
+// Lebt nur im Fork anso-techi/auftakt-test. Öffnen über
+//   https://codespaces.new/anso-techi/auftakt-test?quickstart=1&ref=<branch>
+// Nach 2–3 Minuten öffnet sich ein Tab „Auftakt“. Nicht im Codespace: alles, was nur die
+// Desktop-App kann (PDF speichern, Datenbank importieren/exportieren, Sicherungen, Updates).
+{
+  "name": "Auftakt Vorschau (Demodaten)",
+  "image": "mcr.microsoft.com/devcontainers/base:bookworm",
+  "hostRequirements": { "cpus": 2 },
+  "postCreateCommand": "bash .devcontainer/setup.sh",
+  "postStartCommand": "bash .devcontainer/start.sh",
+  "forwardPorts": [5317],
+  "portsAttributes": {
+    "5317": { "label": "Auftakt", "onAutoForward": "openBrowser" }
+  },
+  "otherPortsAttributes": { "onAutoForward": "silent" }
+}
