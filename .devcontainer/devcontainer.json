@@ -1,6 +1,7 @@
 // Auftakt im Browser ausprobieren, ohne Installation: ein privater Codespace mit Demodaten.
 // Lebt nur im Fork anso-techi/auftakt-test. Öffnen über
-//   https://codespaces.new/anso-techi/auftakt-test?quickstart=1&ref=<branch>
+//   https://codespaces.new/anso-techi/auftakt-test?quickstart=1                (Fork-main)
+//   https://codespaces.new/anso-techi/auftakt-test/tree/<branch>?quickstart=1  (ein Branch)
 // Nach 2–3 Minuten öffnet sich ein Tab „Auftakt“. Nicht im Codespace: alles, was nur die
 // Desktop-App kann (PDF speichern, Datenbank importieren/exportieren, Sicherungen, Updates).
 {
