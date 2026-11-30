@@ -10,7 +10,8 @@
 #   appId/productName        → eigener Installationsordner und Deinstallationseintrag (Build)
 #   Port 4417                → nie der Server der echten App auf 4317     (Build + Probelauf)
 #   keine Sicherungen        → verdrängt nie die echten Sicherungen        (Build + Probelauf)
-#   Updater → dieser Fork    → hat keine Releases, findet also nie etwas   (Build)
+#   kein Updater             → sucht und installiert nie ein Update        (Build)
+#     (Ziel zusätzlich dieser Fork, der keine Releases hat)
 #   orangener Rahmen, Titel  → unverwechselbar                            (Build)
 # Die Quelltext-Änderungen macht .github/test-build/variant.mjs; jede muss genau einmal passen.
 
@@ -95,9 +96,11 @@ jobs:
         run: |
           node - <<'EOF'
           const fs = require('fs');
+          const path = require('path');
           const asar = require('@electron/asar');
           const pack = 'release/win-unpacked/resources/app.asar';
-          const read = (p) => asar.extractFile(pack, p).toString('utf8');
+          // asar sucht unter Windows nur mit `\` als Trenner.
+          const read = (p) => asar.extractFile(pack, path.join(...p.split('/'))).toString('utf8');
           const pkg = JSON.parse(read('package.json'));
           const main = read('electron/dist/main.bundle.cjs');
           const server = read('server/dist/index.mjs');
@@ -110,7 +113,8 @@ jobs:
             ['kein Port 4317 im Hauptprozess', !main.includes('4317')],
             ['eigene Taskleisten-Kennung', main.includes('com.auftakt.app.test')],
             ['Sicherungen abgeschaltet', server.includes('Auftakt Test legt keine Sicherungen an.')],
-            ['Updater zeigt auf den Fork', /owner:\s*anso-techi/.test(upd) && /repo:\s*auftakt-test/.test(upd)],
+            ['Updater abgeschaltet', main.includes('Auftakt Test sucht keine Updates.') && /canInstall\d* = \(\) => false/.test(main)],
+            ['Updater-Ziel ist der Fork', /owner:\s*anso-techi/.test(upd) && /repo:\s*auftakt-test/.test(upd)],
             ['TESTVERSION-Schild', html.includes('TESTVERSION') && html.includes('<title>Auftakt TEST</title>')],
             ['genau ein Installer Auftakt-Test-Setup-*.exe', exe.length === 1],
           ];

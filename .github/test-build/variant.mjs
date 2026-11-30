@@ -72,7 +72,24 @@ patch(
   'keine Frage nach einem Sicherungsordner',
 );
 
-// 5. Unverwechselbar: Fenstertitel, oranger Rahmen und Schild „TESTVERSION“ (nicht im Druck).
+// 5. Kein Updater, weder Suche noch Installation. Ein Update für „Auftakt Test“ wäre ein
+//    normaler Auftakt-Installer, und der würde die ECHTE Installation ersetzen. Zusätzlich
+//    zeigt das Updater-Ziel auf den Fork, der keine Releases hat (siehe test-build.yml).
+patch(
+  'electron/updater.ts',
+  "const canInstall = () => process.platform === 'win32' && app.isPackaged;",
+  'const canInstall = () => false;',
+  'nie ein Update installieren',
+);
+patch(
+  'electron/updater.ts',
+  'async function performCheck(): Promise<UpdateStatus> {',
+  'async function performCheck(): Promise<UpdateStatus> {\n' +
+    "  throw new Error('Auftakt Test sucht keine Updates.');",
+  'nie nach Updates suchen',
+);
+
+// 6. Unverwechselbar: Fenstertitel, oranger Rahmen und Schild „TESTVERSION“ (nicht im Druck).
 patch('client/index.html', '<title>Auftakt</title>', '<title>Auftakt TEST</title>', 'Fenstertitel');
 const label = html(`TESTVERSION · ${branch} · #${run}`);
 patch(
