@@ -245,6 +245,12 @@ skill that holds the editorial rules. The rules are worth separating from the pi
 long, they are about writing rather than about `gh`, and „was hat sich geändert" is a question
 worth answering outside a release too.
 
+*Since 2026-11-30 the `changelog` skill is committed* (`.claude/skills/changelog/`, the one
+exception to the `.claude/` ignore rule — see `.gitignore`). The rules shape every text a customer
+reads after an update, so they are worth having in the open; the release skill stays local, as
+decided for the release process, and so does the diagnose skill, whose reference material
+describes a customer's machine.
+
 **Committed as `CHANGELOG.md`, German, and filtered hard.** The reader runs a festival office;
 they know Künstler, Saison and Papierkorb, and they must never be asked to care what a work
 package or a lockfile is. Every commit lands in one of three buckets — a bullet, one collective
@@ -2421,6 +2427,12 @@ Three limits, each of them a decision rather than an implementation detail:
   *empty cell*; writing the marker there put a visible `&nbsp;` in it and escaped it to
   `&amp;nbsp;` on the save after that, since cell text is serialized verbatim. „Eine Leerzeile" is
   a statement about the blocks of a note, nothing else.
+  *Addendum 2026-11-30 (PR #248, tiptap 3.32+):* the vendor's list item now writes the marker
+  itself for an empty leading paragraph in a **nested** item (`- a\n   - &nbsp;`). `MdParagraph`
+  still writes it at the top level only; reading the nested one back is `MdListItem`'s job — in a
+  tight bullet list the vendor handler reads marked's `text` token with `parseInline`, which kept
+  the six characters and escaped them to `&amp;nbsp;` on the next save. `MdListItem` is therefore
+  not dead code, and `nestedEmptyItem*` in the `check:markdown` corpus is what asserts it.
 - **The trailing run is not stored** (`MdDocument`). `TrailingNode` appends an empty paragraph
   whenever the last block is not one, so a note ending in a list, a heading or a table has
   somewhere to click — it is an affordance of the editing surface and is there whether or not
@@ -3365,6 +3377,10 @@ reason `shared/time.ts` gives), the `AF-YYMMDDHHMM` reference a customer reads o
 (built the same way in `client/src/lib/feedbackMail.ts` and again in `electron/main.ts`), the
 diagnostics bundle's own `Erstellt:` header (`localStamp()` at the call site in main), and every
 row stamp in every season database.
+
+> **Electron 45 (2026-11-30) renamed the boot trace, not its stamp:** `contentTracing` writes
+> Perfetto protobuf only from 45 on, so the file is `boot-trace-*.pftrace` now. The `fileStamp()`
+> part, which is what this entry is about, is unchanged.
 
 The diagnostics bundle is where the boundary has an edge, because both conventions meet inside one
 customer-facing file. `Auftakt-Diagnose-AF-….txt` prints a local `Erstellt:` header and then, under
