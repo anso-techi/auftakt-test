@@ -1,0 +1,24 @@
+// Auftakt im Browser ausprobieren, ohne Installation: ein privater Codespace mit Demodaten.
+// Lebt nur im Fork anso-techi/auftakt-test. Öffnen über
+//   https://codespaces.new/anso-techi/auftakt-test?quickstart=1                (Fork-main)
+//   https://codespaces.new/anso-techi/auftakt-test/tree/<branch>?quickstart=1  (ein Branch)
+// Nach etwa 5 Minuten im Editor unten „Ports“ → bei 5317 (Auftakt) auf die Weltkugel; der
+// erste Aufruf braucht noch ~1 Minute. Erfahrungen vom 04.12.2026 auf ansos Firmen-Chrome:
+//   - Der Kreis vor 5317 bleibt leer, die Weltkugel geht trotzdem. Kein Tab öffnet sich von selbst.
+//   - „markdown.showPreview not found“ beim Start ist harmlos.
+//   - HTTP 401 auf der Weltkugel hieß: Auftakt lief noch nicht. Der Port bleibt privat.
+// Stand der Vorschau im Terminal: tail -f /tmp/auftakt-vorschau.log (Ende „OK: Auftakt läuft“).
+// Von Hand neu starten: bash .devcontainer/start.sh
+// Nicht im Codespace: alles, was nur die Desktop-App kann (PDF speichern, Datenbank
+// importieren/exportieren, Sicherungen, Updates).
+{
+  "name": "Auftakt Vorschau (Demodaten)",
+  "image": "mcr.microsoft.com/devcontainers/base:bookworm",
+  "hostRequirements": { "cpus": 2 },
+  "postStartCommand": "bash .devcontainer/start.sh",
+  "forwardPorts": [5317],
+  "portsAttributes": {
+    "5317": { "label": "Auftakt", "onAutoForward": "openBrowser" }
+  },
+  "otherPortsAttributes": { "onAutoForward": "silent" }
+}
