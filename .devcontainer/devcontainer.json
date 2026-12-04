@@ -8,7 +8,6 @@
   "name": "Auftakt Vorschau (Demodaten)",
   "image": "mcr.microsoft.com/devcontainers/base:bookworm",
   "hostRequirements": { "cpus": 2 },
-  "postCreateCommand": "bash .devcontainer/setup.sh",
   "postStartCommand": "bash .devcontainer/start.sh",
   "forwardPorts": [5317],
   "portsAttributes": {

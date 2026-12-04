@@ -11,9 +11,9 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 
 const name = process.env.CODESPACE_NAME;
-const domain = process.env.GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN;
-if (!name || !domain || !/^[a-z0-9-]+$/i.test(name) || !/^[a-z0-9.-]+$/i.test(domain)) {
-  console.error('Vorschau: kein Codespace erkannt (CODESPACE_NAME/…_DOMAIN fehlen). Nichts geändert.');
+const domain = process.env.GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN || 'app.github.dev';
+if (!name || !/^[a-z0-9-]+$/i.test(name) || !/^[a-z0-9.-]+$/i.test(domain)) {
+  console.error('Vorschau: kein Codespace erkannt (CODESPACE_NAME fehlt). Nichts geändert.');
   process.exit(1);
 }
 const host = `${name}-5317.${domain}`.toLowerCase();
@@ -21,6 +21,10 @@ const origin = `https://${host}`;
 
 function patch(file, from, to, why) {
   const src = readFileSync(file, 'utf8');
+  if (src.includes(to)) {
+    console.log(`ok  ${file}: ${why} (schon angepasst)`);
+    return;
+  }
   const count = src.split(from).length - 1;
   if (count !== 1) {
     console.error(`Vorschau: „${from}“ in ${file} erwartet genau 1×, gefunden ${count}×. Zweck: ${why}.`);
