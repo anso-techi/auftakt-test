@@ -171,13 +171,19 @@ export function ProjectPage() {
   // „Teilprojekte" leads the list like „Projekte" does on the artist page, but ships hidden: it
   // arrives through „+ Bereich" on the pages that want it, and every existing project page keeps
   // its arrangement (the WP-48 reasoning for opt-in sections). Only a top-level project has it.
+  //
+  // Once it holds a Teilprojekt it is mandatory instead: this section is the only way down to
+  // them (the artist page cards top-level projects only), and a layout this page merely follows —
+  // the project standard, or one saved from a page that never had the section — would otherwise
+  // hide it as a default or a tombstone. Mandatory is what strips both on read.
   const projekteSpec: SectionSpec[] = isTopLevel
     ? [
         {
           key: 'projekte',
           labelKey: 'project.projekte',
-          group: 'eingabe',
-          defaultHidden: true,
+          ...(children.length > 0
+            ? { mandatory: true as const }
+            : { group: 'eingabe' as const, defaultHidden: true }),
           node: (
             <>
               <SectionTitle

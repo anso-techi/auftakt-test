@@ -45,8 +45,13 @@ export function PrintArtist() {
       // `projects` holds the live ones, so a contact hanging off a project in the Papierkorb
       // stays out — as it did when its project was never asked about. Rank keeps the printed
       // order: the artist's own contacts first, then per project in the project list's order,
-      // each group still in the server's sort_order (the sort is stable).
-      const rank = new Map(projects.map((p, i) => [p.id, i + 1]));
+      // each group still in the server's sort_order (the sort is stable). A Teilprojekt follows its
+      // parent: its `sort_order` counts among its siblings only, so the flat list position would
+      // interleave it with the top-level projects.
+      const ordered = projects
+        .filter((p) => p.parent_id == null)
+        .flatMap((top) => [top, ...projects.filter((p) => p.parent_id === top.id)]);
+      const rank = new Map(ordered.map((p, i) => [p.id, i + 1]));
       const rankOf = (c: Contact) => (c.artist_id === artistId ? 0 : (rank.get(c.project_id ?? -1) ?? 0));
       const contacts = allContacts
         .filter((c) => c.artist_id === artistId || rank.has(c.project_id ?? -1))
