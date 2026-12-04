@@ -2,9 +2,9 @@
 #
 # Lebt nur im Fork anso-techi/auftakt-test (nie im Hauptrepo). Claude-Sitzungen können selbst
 # keine Branches löschen (Git-Proxy und API-Proxy der Sitzung verweigern das, das GitHub-Plugin hat
-# kein Werkzeug dafür), starten also diesen Workflow über gha.sh. Er löscht nur `claude/*` und
-# `vorschau/*`, nie `main`, und nie einen Branch, an dem noch ein offener PR hängt (upstream oder
-# hier): GitHub würde den PR sonst schließen. `dry_run` prüft nur und löscht nichts.
+# kein Werkzeug dafür), starten also diesen Workflow über gha.sh. Er löscht nie `main` und nie
+# einen Branch, an dem noch ein offener PR hängt (upstream oder hier): GitHub würde den PR sonst
+# schließen. `dry_run` prüft nur und löscht nichts.
 
 name: Branch löschen
 
@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       branch:
-        description: Branch, der gelöscht wird (claude/… oder vorschau/…)
+        description: Branch, der gelöscht wird (nie main)
         required: true
       dry_run:
         description: Nur prüfen, nichts löschen
@@ -37,8 +37,8 @@ jobs:
           set -euo pipefail
           fail() { echo "::error::$1"; echo "Abgebrochen: $1" >> "$GITHUB_STEP_SUMMARY"; exit 1; }
 
-          [[ "$BRANCH" =~ ^(claude|vorschau)/[A-Za-z0-9._-]+$ ]] \
-            || fail "Nur claude/… und vorschau/… dürfen gelöscht werden, nicht „$BRANCH“."
+          [[ "$BRANCH" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ && "$BRANCH" != *..* && "$BRANCH" != main ]] \
+            || fail "„$BRANCH“ darf nicht gelöscht werden (nie main, nur einfache Branch-Namen)."
 
           sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$BRANCH" --jq .object.sha) \
             || fail "Branch „$BRANCH“ gibt es nicht."
