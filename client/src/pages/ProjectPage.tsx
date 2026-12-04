@@ -6,14 +6,16 @@ import { contrastText, projectShade, withAlpha } from '../lib/colors';
 import { Breadcrumbs } from '../components/Breadcrumbs';
 import { LayoutMenu, SectionArranger, useEntityLayout } from '../components/SectionArranger';
 import { EditableLabel } from '../components/EditableLabel';
-import { Card, SectionTitle, Spinner, Btn, ErrorState, LoadError } from '../components/ui';
+import { Card, SectionTitle, Spinner, Btn, EmptyState, ErrorState, LoadError } from '../components/ui';
+import type { Task } from '../api/types';
 import { isValidId } from '../lib/routeParams';
 import { EventList } from '../components/EventList';
 import { ContactList } from '../components/ContactList';
 import { LinkList } from '../components/LinkList';
 import { TaskTable } from '../components/TaskTable';
 import { CustomColumnManager } from '../components/CustomColumnManager';
-import { EditProjectButton } from '../components/EntityButtons';
+import { EditProjectButton, NewProjectButton } from '../components/EntityButtons';
+import { ProjectGrid } from '../components/ProjectGrid';
 import { ProjectStatusPill } from '../components/ProjectStatusPill';
 import { ExcelButton } from '../components/ExcelButton';
 import { InlineNotes } from '../components/InlineNotes';
@@ -56,9 +58,28 @@ export function ProjectPage() {
     queryFn: () => api.artists.get(project!.artist_id),
     enabled: !!project,
   });
+  // A Teilprojekt names its parent in the breadcrumb and the kicker. Same key as the parent's own
+  // page query, so going up a level is served from the cache.
+  const parentId = project?.parent_id ?? null;
+  const { data: parentProject } = useQuery({
+    queryKey: ['project', parentId],
+    queryFn: () => api.projects.get(parentId!),
+    enabled: parentId != null,
+  });
+  // A top-level project's Teilprojekte. A Teilprojekt has none — one level only — so it does not
+  // ask, and its page offers no „Teilprojekte" section at all.
+  const isTopLevel = !!project && project.parent_id == null;
+  const { data: children = [] } = useQuery({
+    queryKey: ['project', projectId, 'projects'],
+    queryFn: () => api.projects.list({ parent_id: projectId }),
+    enabled: validId && isTopLevel,
+  });
+  // `project_tree_id`: this project and its Teilprojekte. The Termine roll up the way an artist
+  // page rolls up its projects' Termine, each Teilprojekt's own carrying its badge. For a
+  // Teilprojekt the tree is the project itself.
   const { data: events = [] } = useQuery({
     queryKey: ['project', projectId, 'events'],
-    queryFn: () => api.events.list({ project_id: projectId }),
+    queryFn: () => api.events.list({ project_tree_id: projectId }),
     enabled: validId,
   });
   const { data: contacts = [] } = useQuery({
@@ -71,11 +92,15 @@ export function ProjectPage() {
     queryFn: () => api.links.list({ project_id: projectId }),
     enabled: validId,
   });
-  const { data: tasks = [] } = useQuery({
+  // The tree again: „Braucht Aufmerksamkeit" rolls the Teilprojekte up, while the editable table
+  // below keeps this project's own rows — the artist page's split between its roll-ups and its
+  // „Allgemeine Aufgaben", one level down.
+  const { data: treeTasks = [] } = useQuery({
     queryKey: ['project', projectId, 'tasks'],
-    queryFn: () => api.tasks.list({ project_id: projectId }),
+    queryFn: () => api.tasks.list({ project_tree_id: projectId }),
     enabled: validId,
   });
+  const tasks = useMemo(() => treeTasks.filter((t) => t.project_id === projectId), [treeTasks, projectId]);
   const columns = useScopedColumns({ scope: 'project', id: projectId }, validId);
   const { data: customSections = [] } = useQuery({
     queryKey: ['customSections', 'project', projectId],
@@ -92,11 +117,23 @@ export function ProjectPage() {
   // „Fortschritt" counts finished work, and the list above is scope 'live' — the server has already
   // dropped whatever was done longer ago than ARCHIVE_AFTER_DAYS, so the percentage *fell* as the
   // project was completed (CCL-04). The editable table below stays on the live list.
+  //
+  // Teilprojekte count here too, and each one's own slice feeds its card's chips.
   const { tasks: allTasks } = useAllTasks();
   const statsTasks = useMemo(
-    () => allTasks.filter((t) => t.project_id === projectId),
+    () => allTasks.filter((t) => t.project_id === projectId || t.project_parent_id === projectId),
     [allTasks, projectId],
   );
+  const statsByChild = useMemo(() => {
+    const m = new Map<number, Task[]>();
+    for (const t of statsTasks) {
+      if (t.project_id == null || t.project_id === projectId) continue;
+      const arr = m.get(t.project_id);
+      if (arr) arr.push(t);
+      else m.set(t.project_id, [t]);
+    }
+    return m;
+  }, [statsTasks, projectId]);
 
   // See ArtistPage: a settled error has isLoading === false and data === undefined, so the old
   // guard spun for ever on a stale link to a deleted project (PGS-05).
@@ -120,6 +157,7 @@ export function ProjectPage() {
   // A filled section can't be binned (nonEmptyKeys). The computed Einblicke stay freely removable.
   const nonEmptyKeys = [
     ...nonEmptyCustom,
+    ...(children.length > 0 ? ['projekte'] : []),
     ...(events.length > 0 ? ['termine'] : []),
     ...(contacts.length > 0 ? ['kontakte'] : []),
     ...(links.length > 0 ? ['links'] : []),
@@ -129,7 +167,42 @@ export function ProjectPage() {
   // section until WP-48 split them (docs/DECISIONS.md); the half defaults keep the pair sitting
   // side by side on fresh and template pages, while a stored layout finds `links` appended at the
   // bottom — the same arrival WP-36 gave the artist page's links.
+  //
+  // „Teilprojekte" leads the list like „Projekte" does on the artist page, but ships hidden: it
+  // arrives through „+ Bereich" on the pages that want it, and every existing project page keeps
+  // its arrangement (the WP-48 reasoning for opt-in sections). Only a top-level project has it.
+  const projekteSpec: SectionSpec[] = isTopLevel
+    ? [
+        {
+          key: 'projekte',
+          labelKey: 'project.projekte',
+          group: 'eingabe',
+          defaultHidden: true,
+          node: (
+            <>
+              <SectionTitle
+                right={
+                  <NewProjectButton
+                    artistId={project.artist_id}
+                    artistColor={artistColor}
+                    parentId={projectId}
+                  />
+                }
+              >
+                <EditableLabel k="project.projekte" />
+              </SectionTitle>
+              {children.length === 0 ? (
+                <EmptyState>Noch keine Teilprojekte.</EmptyState>
+              ) : (
+                <ProjectGrid projects={children} artistColor={artistColor} tasksByProject={statsByChild} />
+              )}
+            </>
+          ),
+        },
+      ]
+    : [];
   const specs: SectionSpec[] = [
+    ...projekteSpec,
     {
       key: 'termine',
       labelKey: 'project.termine',
@@ -140,6 +213,8 @@ export function ProjectPage() {
           events={events}
           parent={{ project_id: projectId }}
           eventTypes={eventTypes}
+          showProject
+          ownProjectId={projectId}
         />
       ),
     },
@@ -172,7 +247,7 @@ export function ProjectPage() {
       group: 'einblicke',
       defaultHidden: true,
       fullWidth: true,
-      node: <AttentionSection labelKey="project.aufmerksamkeit" tasks={tasks} />,
+      node: <AttentionSection labelKey="project.aufmerksamkeit" tasks={treeTasks} />,
     },
     {
       key: 'aufgaben',
@@ -212,6 +287,9 @@ export function ProjectPage() {
         trail={[
           { label: 'Übersicht', to: '/dashboard' },
           ...(artist ? [{ label: artist.name, to: `/artist/${artist.id}` }] : []),
+          ...(parentProject
+            ? [{ label: parentProject.code || parentProject.name, to: `/project/${parentProject.id}` }]
+            : []),
           { label: project.code || project.name },
         ]}
       />
@@ -224,6 +302,7 @@ export function ProjectPage() {
               <div className="text-xs font-semibold uppercase tracking-wider text-neutral-500">
                 <EditableLabel k="project.kicker" />
                 {artist ? ` · ${artist.name}` : ''}
+                {parentProject ? ` · ${parentProject.name}` : ''}
               </div>
               <div className="mt-1 flex items-center gap-2">
                 {project.code && (

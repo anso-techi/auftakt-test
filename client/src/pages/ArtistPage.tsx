@@ -1,15 +1,13 @@
 import { useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
-import type { Project, Task } from '../api/types';
-import { contrastText, projectShade, withAlpha } from '../lib/colors';
-import { useListReorder, type DragReorder } from '../lib/dragReorder';
-import { Markdown } from '../components/Markdown';
+import type { Task } from '../api/types';
+import { contrastText, withAlpha } from '../lib/colors';
 import { Breadcrumbs } from '../components/Breadcrumbs';
 import { LayoutMenu, SectionArranger, useEntityLayout } from '../components/SectionArranger';
 import { EditableLabel } from '../components/EditableLabel';
-import { Btn, Card, DragHandle, SectionTitle, Spinner, EmptyState, ErrorState, LoadError } from '../components/ui';
+import { Btn, Card, SectionTitle, Spinner, EmptyState, ErrorState, LoadError } from '../components/ui';
 import { CustomColumnManager } from '../components/CustomColumnManager';
 import { isValidId } from '../lib/routeParams';
 import { EventList } from '../components/EventList';
@@ -23,7 +21,6 @@ import {
   useRemoveCustomSection,
 } from '../components/CustomSections';
 import { TaskTable } from '../components/TaskTable';
-import { TaskStatChips } from '../components/TaskStatChips';
 import {
   arrangerConfig,
   AttentionSection,
@@ -31,7 +28,7 @@ import {
   type SectionSpec,
 } from '../components/SectionCatalog';
 import { EditArtistButton, NewProjectButton } from '../components/EntityButtons';
-import { ProjectStatusPill } from '../components/ProjectStatusPill';
+import { ProjectGrid } from '../components/ProjectGrid';
 import { ExcelButton } from '../components/ExcelButton';
 import {
   useAllTasks,
@@ -104,16 +101,22 @@ export function ArtistPage() {
     () => allTasks.filter((t) => t.resolved_artist_id === artistId),
     [allTasks, artistId],
   );
+  // Keyed by the *top-level* project: a Teilprojekt's tasks count on its parent's card, the way a
+  // project's tasks count on its artist's card on the Übersicht.
   const statsByProject = useMemo(() => {
     const m = new Map<number, Task[]>();
     for (const t of statsTasks) {
-      if (t.project_id == null) continue;
-      const arr = m.get(t.project_id);
+      const card = t.project_parent_id ?? t.project_id;
+      if (card == null) continue;
+      const arr = m.get(card);
       if (arr) arr.push(t);
-      else m.set(t.project_id, [t]);
+      else m.set(card, [t]);
     }
     return m;
   }, [statsTasks]);
+  // The list holds every live project of the artist, Teilprojekte included — they sit on their
+  // parent's page, not here.
+  const topLevel = useMemo(() => projects.filter((p) => p.parent_id == null), [projects]);
 
   // Not `isLoading || !artist`: once the query settles in error, isLoading is false and data is
   // undefined, so that guard rendered the spinner for ever — a stale bookmark to a deleted
@@ -141,7 +144,7 @@ export function ArtistPage() {
   // A filled section can't be binned (nonEmptyKeys) — the computed Einblicke stay free.
   const nonEmptyKeys = [
     ...nonEmptyCustom,
-    ...(projects.length > 0 ? ['projekte'] : []),
+    ...(topLevel.length > 0 ? ['projekte'] : []),
     ...(events.length > 0 ? ['termine'] : []),
     ...(contacts.length > 0 ? ['kontakte'] : []),
     ...(links.length > 0 ? ['links'] : []),
@@ -166,11 +169,11 @@ export function ArtistPage() {
           <SectionTitle right={<NewProjectButton artistId={artistId} artistColor={color} />}>
             <EditableLabel k="artist.projekte" />
           </SectionTitle>
-          {projects.length === 0 ? (
+          {topLevel.length === 0 ? (
             <EmptyState>Noch keine Projekte.</EmptyState>
           ) : (
             <ProjectGrid
-              projects={projects}
+              projects={topLevel}
               artistColor={color}
               tasksByProject={statsByProject}
             />
@@ -356,96 +359,4 @@ function initials(name: string): string {
     .slice(0, 2)
     .map((w) => w[0]!.toUpperCase())
     .join('');
-}
-
-/**
- * The project cards, reorderable by dragging the ⠿ handle in a card's colour bar. Order is the
- * `sort_order` column, which the projects list already sorts by, so a drop is one batch request
- * and the server round-trip returns the list already in the new order.
- */
-function ProjectGrid({
-  projects,
-  artistColor,
-  tasksByProject,
-}: {
-  projects: Project[];
-  artistColor: string;
-  tasksByProject: Map<number, Task[]>;
-}) {
-  const drag = useListReorder(projects, api.projects.reorder);
-  return (
-    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-      {projects.map((p) => (
-        <ProjectCard
-          key={p.id}
-          project={p}
-          artistColor={artistColor}
-          drag={drag}
-          tasks={tasksByProject.get(p.id) ?? []}
-        />
-      ))}
-    </div>
-  );
-}
-
-function ProjectCard({
-  project,
-  artistColor,
-  drag,
-  tasks,
-}: {
-  project: Project;
-  artistColor: string;
-  drag: DragReorder;
-  tasks: Task[];
-}) {
-  const shade = projectShade(artistColor, project.color, project.id);
-  return (
-    <Link
-      to={`/project/${project.id}`}
-      data-project-card={project.id}
-      className={`group block rounded-2xl transition ${
-        drag.isDropTarget(project.id) ? 'ring-2 ring-neutral-500' : ''
-      } ${drag.isDragging(project.id) ? 'opacity-40' : ''}`}
-      {...drag.itemProps(project.id)}
-    >
-      <Card className="overflow-hidden transition hover:shadow-md">
-        <div className="flex items-center gap-2 px-4 py-2" style={{ background: shade }}>
-          <DragHandle
-            className="text-base"
-            style={{ color: contrastText(shade) }}
-            {...drag.handleProps(project.id)}
-          />
-          {project.code && (
-            <span
-              className="rounded-md bg-black/15 px-1.5 py-0.5 text-xs font-bold"
-              style={{ color: contrastText(shade) }}
-            >
-              {project.code}
-            </span>
-          )}
-          {project.status && <ProjectStatusPill status={project.status} className="ml-auto" />}
-        </div>
-        <div className="p-4">
-          <h3 className="font-semibold text-neutral-800">{project.name}</h3>
-          {project.description && (
-            // Render Markdown like the project page does; bound the preview height
-            // (line-clamp doesn't clamp block-level Markdown output cleanly).
-            <div className="mt-1 max-h-16 overflow-hidden text-sm text-neutral-500">
-              {/* The whole card is a <Link>; render preview links as plain text so a Markdown
-                  link in the description can't nest an <a> inside that outer anchor. */}
-              <Markdown plainLinks>{project.description}</Markdown>
-            </div>
-          )}
-          {/* Task insights for this project — the cross-project overview the FB asked for, per
-              card. Empty projects show nothing (no zero-noise on a card with no tasks). */}
-          {tasks.length > 0 && (
-            <div className="mt-3 border-t border-neutral-100 pt-3">
-              <TaskStatChips tasks={tasks} />
-            </div>
-          )}
-        </div>
-      </Card>
-    </Link>
-  );
 }

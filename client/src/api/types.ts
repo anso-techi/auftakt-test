@@ -40,6 +40,12 @@ export interface ArtistCard extends Artist {
 
 export interface Project extends SoftDeletable {
   artist_id: ID;
+  /**
+   * The project this one is a Teilprojekt of, or null for a top-level project. One level only —
+   * the server refuses a Teilprojekt under a Teilprojekt — and a Teilprojekt always carries its
+   * parent's `artist_id`, which the server writes itself.
+   */
+  parent_id: ID | null;
   code: string;
   name: string;
   status: string | null;
@@ -70,6 +76,8 @@ export interface Resolved {
   project_code: string | null;
   project_name: string | null;
   project_color: string | null;
+  /** The owning project's own parent — set when the row belongs to a Teilprojekt. */
+  project_parent_id: ID | null;
 }
 
 export interface EventItem extends SoftDeletable, Partial<Resolved> {
@@ -244,7 +252,7 @@ export type ArtistUpdate = Partial<Pick<Artist, 'name' | 'color' | 'notes' | 'im
 export type ArtistCreate = ArtistUpdate & Pick<Artist, 'name'>;
 
 export type ProjectUpdate = Partial<
-  Pick<Project, 'artist_id' | 'code' | 'name' | 'status' | 'description' | 'color' | 'sort_order'>
+  Pick<Project, 'artist_id' | 'parent_id' | 'code' | 'name' | 'status' | 'description' | 'color' | 'sort_order'>
 > &
   LayoutPatch &
   TaskColumnsPatch;
@@ -683,7 +691,7 @@ export interface Dashboard {
 
 export interface SearchResults {
   artists: Array<{ id: ID; name: string }>;
-  projects: Array<{ id: ID; artist_id: ID; code: string; name: string }>;
+  projects: Array<{ id: ID; artist_id: ID; parent_id: ID | null; code: string; name: string }>;
   tasks: Array<{
     id: ID;
     title: string;

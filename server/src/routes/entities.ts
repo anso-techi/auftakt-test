@@ -39,19 +39,74 @@ export const artistsRouter = crudRouter({
   order: 'sort_order ASC, name ASC',
 });
 
-// `parent` is the one edge of the FK graph this file hands to the factory, and only because a
-// project cannot be read without it: every other child of an artist is fetched through a page that
-// is itself gated, while a project has a page of its own that a stale URL or the Zurück button
-// reaches directly. See `parentLive` in lib/crud.ts for what it does and what it deliberately
+/**
+ * The Teilprojekt rules, judged on the merged payload so a PATCH touching either half of
+ * `(artist_id, parent_id)` is checked against the half already stored.
+ *
+ * - **One level.** A Teilprojekt's parent must itself be top-level, and a project that has
+ *   Teilprojekte — trashed ones included, since a restore would bring them back one level too deep
+ *   — cannot become one. The page only ever offers „+ Teilprojekt" on a top-level project, but a
+ *   button is not an invariant (the TTU-15 lesson the subtask guard above records).
+ * - **Same artist, derived.** A Teilprojekt's `artist_id` is its parent's, written here rather than
+ *   trusted from the client, because everything that resolves a row to its artist reads
+ *   `p.artist_id` one join deep (lib/queries.ts). For the same reason a project with Teilprojekte
+ *   cannot change artist on its own: they would be left behind under the old one.
+ * - **A live parent.** Creating under a project in the Papierkorb would make a row no list shows.
+ */
+function checkProjectParent(body: Record<string, unknown>, mode: 'create' | 'update', existing?: Record<string, unknown>): void {
+  if (!('parent_id' in body) && !('artist_id' in body)) return;
+  const db = getDb();
+  const selfId = mode === 'update' ? Number(existing?.id) : null;
+  const hasChildren = (): boolean =>
+    selfId != null && db.prepare('SELECT 1 FROM projects WHERE parent_id = ? LIMIT 1').get(selfId) !== undefined;
+  const raw = 'parent_id' in body ? body.parent_id : existing?.parent_id;
+  if (raw === undefined || raw === null || raw === '') {
+    if ('parent_id' in body) body.parent_id = null;
+    const movesArtist =
+      mode === 'update' && 'artist_id' in body && Number(body.artist_id) !== Number(existing?.artist_id);
+    if (movesArtist && hasChildren()) {
+      throw new HttpError(400, 'Ein Projekt mit Teilprojekten kann nicht allein umziehen.');
+    }
+    return;
+  }
+  const parentId = Number(raw);
+  if (!Number.isInteger(parentId) || parentId <= 0) throw new HttpError(400, 'Ungültiges übergeordnetes Projekt.');
+  if (parentId === selfId) throw new HttpError(400, 'Ein Projekt kann nicht sein eigenes Teilprojekt sein.');
+  const parent = db
+    .prepare('SELECT artist_id, parent_id, deleted_at FROM projects WHERE id = ?')
+    .get(parentId) as { artist_id: number; parent_id: number | null; deleted_at: string | null } | undefined;
+  if (!parent || parent.deleted_at) throw new HttpError(400, 'Das übergeordnete Projekt gibt es nicht mehr.');
+  if (parent.parent_id != null) {
+    throw new HttpError(400, 'Teilprojekte können keine weiteren Teilprojekte haben.');
+  }
+  if (hasChildren()) {
+    throw new HttpError(400, 'Ein Projekt mit Teilprojekten kann selbst kein Teilprojekt werden.');
+  }
+  body.parent_id = parentId;
+  body.artist_id = parent.artist_id;
+}
+
+// `parents` are the edges of the FK graph this file hands to the factory, and only because a
+// project cannot be read without them: every other child of an artist is fetched through a page
+// that is itself gated, while a project has a page of its own that a stale URL or the Zurück button
+// reaches directly. A Teilprojekt has two owners — its artist and its parent project — and is
+// hidden with either. See `parentLive` in lib/crud.ts for what it does and what it deliberately
 // leaves writable.
 export const projectsRouter = crudRouter({
   table: 'projects',
-  writable: ['artist_id', 'code', 'name', 'status', 'description', 'color', 'layout', 'task_columns', 'sort_order'],
+  writable: ['artist_id', 'parent_id', 'code', 'name', 'status', 'description', 'color', 'layout', 'task_columns', 'sort_order'],
   required: ['artist_id', 'code', 'name'],
   jsonColumns: ['layout', 'task_columns'],
-  filters: ['artist_id'],
-  parent: { table: 'artists', column: 'artist_id' },
+  filters: ['artist_id', 'parent_id'],
+  parents: [
+    { table: 'artists', column: 'artist_id' },
+    { table: 'projects', column: 'parent_id' },
+  ],
   order: 'sort_order ASC, id ASC',
+  transform: (body, { mode, existing }) => {
+    checkProjectParent(body, mode, existing);
+    return body;
+  },
 });
 
 /**
@@ -454,6 +509,7 @@ export const tasksRouter = crudRouter({
     res.json(
       listTasks(getDb(), {
         projectId: num(req.query.project_id),
+        projectTreeId: num(req.query.project_tree_id),
         artistId: num(req.query.artist_id),
         resolvedArtistId: num(req.query.resolved_artist_id),
         scope: scopeParam(req.query.scope),
@@ -539,8 +595,14 @@ function nullableId(v: unknown): number | null {
 }
 
 function requireLive(table: 'artists' | 'projects', id: number): void {
+  // A Teilprojekt whose parent is in the Papierkorb is hidden from every list (crud.ts `parents`),
+  // so a task moved into it would vanish with it — the same dead end as a trashed target.
+  const parentLive =
+    table === 'projects'
+      ? ` AND (parent_id IS NULL OR EXISTS (SELECT 1 FROM projects pl WHERE pl.id = projects.parent_id AND pl.deleted_at IS NULL))`
+      : '';
   const row = getDb()
-    .prepare(`SELECT 1 FROM ${table} WHERE id = ? AND deleted_at IS NULL`)
+    .prepare(`SELECT 1 FROM ${table} WHERE id = ? AND deleted_at IS NULL${parentLive}`)
     .get(id);
   if (!row) throw new HttpError(400, 'Das Ziel gibt es nicht mehr.');
 }
@@ -711,6 +773,7 @@ export const eventsRouter = crudRouter({
     res.json(
       listEvents(getDb(), {
         projectId: num(req.query.project_id),
+        projectTreeId: num(req.query.project_tree_id),
         artistId: num(req.query.artist_id),
         resolvedArtistId: num(req.query.resolved_artist_id),
         // `scope=season`, not `?season=` — see seasonScopedList above.

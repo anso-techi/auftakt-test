@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import type { Contact, EventItem } from '../api/types';
-import { formatEventWhen, weekdayShort } from '../lib/dates';
+import type { Contact, EventItem, Task } from '../api/types';
+import { formatDate, formatEventWhen, weekdayShort } from '../lib/dates';
 import { ArrowLeftIcon } from './icons';
 
 /**
@@ -184,9 +184,12 @@ export function PrintContacts({ contacts }: { contacts: Contact[] }) {
 export function PrintEvents({
   events,
   showProjectCode = false,
+  ownProjectId,
 }: {
   events: EventItem[];
   showProjectCode?: boolean;
+  /** A project sheet with Teilprojekte: its own events need no tag, the rolled-up ones do. */
+  ownProjectId?: number;
 }) {
   if (events.length === 0) return <Empty />;
   return (
@@ -198,7 +201,7 @@ export function PrintEvents({
           </span>
           <span>
             <span className="font-medium">{e.title}</span>
-            {showProjectCode && e.project_code ? (
+            {showProjectCode && e.project_code && e.project_id !== ownProjectId ? (
               <span className="ml-1 text-neutral-400">[{e.project_code}]</span>
             ) : (
               ''
@@ -209,5 +212,29 @@ export function PrintEvents({
         </li>
       ))}
     </ul>
+  );
+}
+
+/**
+ * Checkbox list of open tasks; the project code rides along as a `[K-code]` tag when present.
+ * The artist sheet's general and project tasks, and a project sheet's Teilprojekt tasks.
+ */
+export function PrintTaskTable({ tasks }: { tasks: Task[] }) {
+  if (tasks.length === 0) return <Empty />;
+  return (
+    <table className="w-full text-sm">
+      <tbody>
+        {tasks.map((t) => (
+          <tr key={t.id} className="border-b border-neutral-100 align-top">
+            <td className="w-4 py-1 pr-2">☐</td>
+            <td className="py-1 pr-3">
+              {t.title}
+              {t.project_code ? <span className="ml-1 text-neutral-400">[{t.project_code}]</span> : ''}
+            </td>
+            <td className="w-24 py-1 text-neutral-500">{t.due_date ? formatDate(t.due_date) : ''}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }

@@ -8,6 +8,26 @@ If you are about to re-raise one of these, the bar is new information, not a fre
 
 ---
 
+## Teilprojekte are one level deep, not a tree (2026-12-04)
+
+A project can hold Teilprojekte — rows in `projects` with a `parent_id` — and a Teilprojekt cannot
+hold any of its own. The server refuses the second level (and a project that already has children
+becoming one), so the client never has to draw a tree. One level is what was asked for: an artist
+with several programmes, each with its own concerts. A deeper tree would cost a recursive join in
+every list that resolves a row's owner, and nothing anyone reported needs it.
+
+Two choices hang off that. **A Teilprojekt always carries its parent's `artist_id`**, set by the
+server whatever the client sends, so `COALESCE(x.artist_id, p.artist_id)` keeps resolving the
+artist one join deep and every existing artist roll-up includes Teilprojekt rows without a change.
+The price is that a parent with children cannot move to another artist on its own — refused rather
+than cascaded, since nobody has asked for the move. And **only top-level projects are counted and
+carded** on the artist page, the Übersicht and the landing page: a Teilprojekt is a card on its
+parent's page, and its tasks roll into the parent's card through `project_tree_id`, the way a
+project's tasks roll into its artist's.
+
+`SCHEMA_VERSION` went to 2 with it. An older build would show Teilprojekte as ordinary projects,
+and its season copy would drop `parent_id` and flatten them, so it refuses the file instead.
+
 ## The popover layer sits above the toast, decided once (2026-08-28, #175)
 
 A live undo toast could take the clicks of an open popover menu. The toast stack is

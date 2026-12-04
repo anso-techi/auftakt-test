@@ -35,6 +35,7 @@ export const CHILD_EDGES: Record<string, Array<readonly [table: string, fk: stri
     ['custom_sections', 'artist_id'],
   ],
   projects: [
+    ['projects', 'parent_id'], // Teilprojekte — one level, but the walk does not need to know
     ['contacts', 'project_id'],
     ['events', 'project_id'],
     ['tasks', 'project_id'],

@@ -39,12 +39,15 @@ searchRouter.get('/', (req, res) => {
   // reached through `parentJoins`, so they were filtered on their own `deleted_at` alone and a
   // project under a trashed artist stayed findable — the exact dead end SHL-07 closed for the
   // four types below. Unreachable until WP-34 gave artists a delete affordance at all, which is
-  // why it survived: nothing in the UI could produce a soft-deleted artist.
+  // why it survived: nothing in the UI could produce a soft-deleted artist. A Teilprojekt has its
+  // parent project as a second owner and goes with it, as on every list (lib/crud.ts `parents`).
   const projects = db
     .prepare(
-      `SELECT p.id, p.artist_id, p.code, p.name FROM projects p
+      `SELECT p.id, p.artist_id, p.parent_id, p.code, p.name FROM projects p
        WHERE p.deleted_at IS NULL
          AND EXISTS (SELECT 1 FROM artists a WHERE a.id = p.artist_id AND a.deleted_at IS NULL)
+         AND (p.parent_id IS NULL
+              OR EXISTS (SELECT 1 FROM projects pp WHERE pp.id = p.parent_id AND pp.deleted_at IS NULL))
          AND (p.code LIKE ? ESCAPE '\\' OR p.name LIKE ? ESCAPE '\\' OR p.description LIKE ? ESCAPE '\\')
        ORDER BY p.code LIMIT ?`,
     )

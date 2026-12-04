@@ -338,9 +338,15 @@ export function seasonStats(): Record<number, SeasonStats | null> {
         // artist's projects here left the card disagreeing with itself the moment WP-34 made
         // artists deletable — „3 Künstler · 11 Projekte", where four of the projects belong to
         // nobody the season can show and no page in the app will open.
+        //
+        // Top-level projects only, the same number the Übersicht's artist cards add up to: a
+        // Teilprojekt is a card on its parent's page, not on the artist's. Spelled for a legacy
+        // file without parent_id too — seasons other than the request's are opened raw.
         projects: count(
           `SELECT COUNT(*) AS n FROM projects p WHERE p.deleted_at IS NULL
-             AND EXISTS (SELECT 1 FROM artists a WHERE a.id = p.artist_id AND a.deleted_at IS NULL)`,
+             AND EXISTS (SELECT 1 FROM artists a WHERE a.id = p.artist_id AND a.deleted_at IS NULL)${
+               hasColumn(db, 'projects', 'parent_id') ? ' AND p.parent_id IS NULL' : ''
+             }`,
         ),
         // NOT IN also excludes legacy 'erledigt' rows — old files never ran migrateTaskStatus.
         openTasks: count(
@@ -758,7 +764,7 @@ export function setActiveSeasonLabel(label: string): void {
 /** Columns copied between season DBs (ids preserved so FKs & custom_values stay linked). */
 const COPY_COLS: Record<string, string[]> = {
   artists: ['id', 'name', 'color', 'notes', 'image', 'layout', 'task_columns', 'sort_order'],
-  projects: ['id', 'artist_id', 'code', 'name', 'status', 'description', 'color', 'layout', 'task_columns', 'sort_order'],
+  projects: ['id', 'artist_id', 'parent_id', 'code', 'name', 'status', 'description', 'color', 'layout', 'task_columns', 'sort_order'],
   contacts: ['id', 'artist_id', 'project_id', 'role', 'name', 'email', 'phone', 'notes', 'color', 'sort_order'],
   events: ['id', 'artist_id', 'project_id', 'type', 'title', 'start_at', 'end_at', 'all_day', 'location', 'notes', 'sort_order'],
   tasks: ['id', 'artist_id', 'project_id', 'title', 'status', 'priority', 'due_date', 'comment', 'color', 'custom_values', 'erledigt_am', 'parent_id', 'sort_order'],
@@ -1015,7 +1021,14 @@ export function copySeasonData(targetId: number, sourceId: number, opts: SeasonC
     const artistIds = new Set(artists.map((a) => a.id));
     // Source seasons are opened raw (migrations only run on the active DB), so an old
     // file may still carry the dropped projects.notes column — merge, don't discard.
-    const projects = o.projects ? live('projects').filter((p) => artistIds.has(p.artist_id)) : [];
+    //
+    // A Teilprojekt is gated on its parent project the same way: one whose parent is in the
+    // Papierkorb is hidden in the source (`parentLive`), so it stays behind rather than arriving
+    // as a top-level project the user has not seen in months. A legacy source has no parent_id
+    // column, which reads as `undefined` here and therefore as top-level.
+    const liveProjects = o.projects ? live('projects').filter((p) => artistIds.has(p.artist_id)) : [];
+    const topLevelIds = new Set(liveProjects.filter((p) => p.parent_id == null).map((p) => p.id));
+    const projects = liveProjects.filter((p) => p.parent_id == null || topLevelIds.has(p.parent_id));
     for (const p of projects) {
       if (p.notes) p.description = p.description ? `${p.description}\n\n${p.notes}` : p.notes;
     }
@@ -1203,6 +1216,11 @@ CREATE TABLE IF NOT EXISTS artists (
 CREATE TABLE IF NOT EXISTS projects (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
   artist_id   INTEGER NOT NULL REFERENCES artists(id),
+  -- A Teilprojekt's own project (one level only, enforced by the projects route). The row keeps
+  -- its artist_id — always the parent's — so everything resolving a row to its artist through
+  -- p.artist_id stays one join deep. Index in migrateProjectsParent, not below: on an older
+  -- database this SCHEMA runs before the column exists.
+  parent_id   INTEGER REFERENCES projects(id),
   code        TEXT NOT NULL,
   name        TEXT NOT NULL,
   status      TEXT,
@@ -1521,7 +1539,7 @@ const skipPurgeOnOpen = new Set<number>();
  * shape in a way an older build would misread or silently discard. Databases written before this
  * existed carry 0, which is why the comparison is one-sided (see `assertSchemaSupported`).
  */
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 /** The generation stamped into a database file; 0 for anything written before WP-R5. */
 export function readSchemaVersion(db: Database.Database): number {
@@ -1605,6 +1623,7 @@ function initDb(db: Database.Database, isFresh: boolean): void {
   migrateLinksNotes(db);
   migrateEntityLayout(db);
   migrateEntityTaskColumns(db);
+  migrateProjectsParent(db);
   // The table rebuilds run last on purpose: each copies its table's *current* full column set,
   // which is only complete once every column-adding migration above has run — even on a legacy
   // database jumping many versions in one open. Any future ensureColumn on
@@ -2144,11 +2163,14 @@ function migrateColumns(db: Database.Database): void {
 }
 
 /** Add a column to a table if a pre-existing database doesn't have it yet. Idempotent. */
-function ensureColumn(db: Database.Database, table: string, name: string, ddl: string): void {
-  const have = new Set(
-    (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name),
+function hasColumn(db: Database.Database, table: string, name: string): boolean {
+  return (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).some(
+    (c) => c.name === name,
   );
-  if (!have.has(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
+}
+
+function ensureColumn(db: Database.Database, table: string, name: string, ddl: string): void {
+  if (!hasColumn(db, table, name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
 }
 
 /** Add the artist profile-image column (stored as a data URL) to older databases. */
@@ -2187,6 +2209,25 @@ function migrateEntityLayout(db: Database.Database): void {
 function migrateEntityTaskColumns(db: Database.Database): void {
   ensureColumn(db, 'artists', 'task_columns', 'task_columns TEXT');
   ensureColumn(db, 'projects', 'task_columns', 'task_columns TEXT');
+}
+
+/**
+ * Add Teilprojekte — `projects.parent_id` — to older databases. Idempotent, no data migration:
+ * NULL means „a top-level project", which is what every existing row is.
+ *
+ * Unlike `migrateEntityTaskColumns` this **does** bump `SCHEMA_VERSION` (1 → 2). An older build
+ * opening a file with Teilprojekte would not merely ignore the column: its artist page lists every
+ * project of the artist, so each Teilprojekt would show up as a sibling of its own parent, and its
+ * season copy reads a fixed column list and would flatten the hierarchy for good. That is the
+ * misread the stamp exists to refuse.
+ *
+ * Registered after `migrateProjectsMergeNotes` for the same reason as `migrateEntityTaskColumns`:
+ * that rebuild copies `projects` from its own column list. The index lives here rather than in
+ * SCHEMA because SCHEMA runs before this column exists on an older database.
+ */
+function migrateProjectsParent(db: Database.Database): void {
+  ensureColumn(db, 'projects', 'parent_id', 'parent_id INTEGER REFERENCES projects(id)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_projects_parent ON projects(parent_id)');
 }
 
 /** Add the per-item color column to tasks/contacts/links in older databases. */
@@ -2827,10 +2868,10 @@ export function purgeExpired(db: Database.Database): void {
   // the guard silently vanishes and the deadlock returns.
   //
   // DELETE_ORDER is a reverse-topological order of the FK graph, so when a table's turn comes
-  // every table referencing it has already been swept in this same pass. The lone exception is
-  // tasks -> tasks. SQLite runs this as a two-pass DELETE — matching rowids are collected
-  // first — so the guard reads a pre-statement snapshot and one statement takes only the
-  // current leaves of a subtask chain. Hence the fixpoint loop: an N-deep expired chain needs
+  // every table referencing it has already been swept in this same pass. The exceptions are the
+  // two self-references, tasks -> tasks and projects -> projects (Teilprojekte). SQLite runs this
+  // as a two-pass DELETE — matching rowids are collected first — so the guard reads a
+  // pre-statement snapshot and one statement takes only the current leaves of a subtask chain. Hence the fixpoint loop: an N-deep expired chain needs
   // N passes, and its project/artist ancestors clear in the same pass as its last task. The
   // loop is also what makes this independent of that snapshot behaviour, which SQLite does not
   // contractually guarantee — a release evaluating the guard against live state would simply

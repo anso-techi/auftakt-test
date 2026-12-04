@@ -14,6 +14,7 @@ import {
   PrintFallback,
   PrintHeader,
   PrintPage,
+  PrintTaskTable,
   Section,
 } from '../components/PrintSheet';
 import { ProjectStatusPill } from '../components/ProjectStatusPill';
@@ -34,14 +35,28 @@ export function PrintProject() {
     enabled: validId,
     queryFn: async () => {
       // The artist alone depends on the fetched project (for the name and the accent colour).
-      const [project, events, contacts, tasks, globalCols, projectCols] = await Promise.all([
+      //
+      // Events and tasks come as the project *tree* — this project and its Teilprojekte — the way
+      // the artist sheet spans its projects; a Teilprojekt's tree is itself. Contacts likewise,
+      // from one unfiltered list (the PGS-25 trade PrintArtist makes).
+      const [project, events, allContacts, treeTasks, children, globalCols, projectCols] = await Promise.all([
         api.projects.get(projectId),
-        api.events.list({ project_id: projectId }),
-        api.contacts.list({ project_id: projectId }),
-        api.tasks.list({ project_id: projectId, order: 'due' }),
+        api.events.list({ project_tree_id: projectId }),
+        api.contacts.list(),
+        api.tasks.list({ project_tree_id: projectId, order: 'due' }),
+        api.projects.list({ parent_id: projectId }),
         api.customColumns.list({ scope: 'global' }),
         api.customColumns.list({ scope: 'project', project_id: projectId }),
       ]);
+      // Own contacts first, then per Teilprojekt in the cards' order (the sort is stable).
+      const rank = new Map([[projectId, 0], ...children.map((c, i): [number, number] => [c.id, i + 1])]);
+      const contacts = allContacts
+        .filter((c) => rank.has(c.project_id ?? -1))
+        .sort((a, b) => (rank.get(a.project_id!) ?? 0) - (rank.get(b.project_id!) ?? 0));
+      const tasks = treeTasks.filter((t) => t.project_id === projectId);
+      const childTasks = treeTasks.filter((t) => t.project_id !== projectId);
+      const parent =
+        project.parent_id != null ? await api.projects.get(project.parent_id).catch(() => undefined) : undefined;
       // Non-fatal on purpose. Soft-deleting an artist does not cascade to its projects, and
       // crudRouter 404s on a soft-deleted row, so an artist sitting in the Papierkorb made this
       // one call reject — and with it the whole combined queryFn, which took the entire sheet
@@ -49,7 +64,17 @@ export function PrintProject() {
       // never run, because the failure happened inside the query they belong to (PGS-06).
       const artist = await api.artists.get(project.artist_id).catch(() => undefined);
       // Global columns first, then project ones — same order as the live page.
-      return { project, artist, events, contacts, tasks, columns: [...globalCols, ...projectCols] };
+      return {
+        project,
+        artist,
+        parent,
+        events,
+        contacts,
+        tasks,
+        childTasks,
+        hasChildren: children.length > 0,
+        columns: [...globalCols, ...projectCols],
+      };
     },
   });
 
@@ -78,10 +103,11 @@ export function PrintProject() {
       </PrintFallback>
     );
   }
-  const { project, artist, events, contacts, tasks, columns } = data;
+  const { project, artist, parent, events, contacts, tasks, childTasks, hasChildren, columns } = data;
   const shade = projectShade(artist?.color ?? '#888888', project.color, project.id);
 
   const openTasks = tasks.filter((t) => t.status !== doneValue);
+  const childOpen = childTasks.filter((t) => t.status !== doneValue);
   const groups = groupByStatus(openTasks, columns);
   // Same order as the live table — sorting by sort_order alone put a project column ahead of a
   // global one whenever the project group had been reordered (TTU-21) — and the same visibility:
@@ -99,7 +125,7 @@ export function PrintProject() {
     <PrintPage back={`/project/${projectId}`} title={[project.code, project.name].filter(Boolean).join(' ')}>
       <PrintHeader
         accent={shade}
-        kicker={[saison, artist?.name].filter(Boolean).join(' · ')}
+        kicker={[saison, artist?.name, parent?.name].filter(Boolean).join(' · ')}
         title={project.name}
         badges={
           <>
@@ -124,9 +150,10 @@ export function PrintProject() {
         <PrintContacts contacts={contacts} />
       </Section>
 
-      {/* No `showProjectCode`: every event here belongs to the project in the header. */}
+      {/* Tagged only where a Teilprojekt's events rolled up: the project's own need no code, it
+          is in the header. */}
       <Section title={label('project.termine')}>
-        <PrintEvents events={events} />
+        <PrintEvents events={events} showProjectCode ownProjectId={projectId} />
       </Section>
 
       {/* See PrintArtist: the „nur offene“ qualifier lives in the count, not the name. */}
@@ -184,6 +211,12 @@ export function PrintProject() {
           </table>
         )}
       </Section>
+
+      {hasChildren && (
+        <Section title={`${label('project.projektaufgaben')} (${childOpen.length} offen)`}>
+          <PrintTaskTable tasks={childOpen} />
+        </Section>
+      )}
     </PrintPage>
   );
 }

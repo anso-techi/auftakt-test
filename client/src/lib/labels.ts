@@ -52,6 +52,11 @@ export const LABEL_DEFAULTS = {
   'project.stats': 'Aufgaben-Statistiken',
   'project.aufmerksamkeit': 'Braucht Aufmerksamkeit',
   'project.aufgaben': 'Aufgaben',
+  // The Teilprojekt cards (only on a top-level project's page, offered through „+ Bereich") and
+  // their PDF-only task heading — the project-level twins of `artist.projekte` and
+  // `artist.projektaufgaben`, with the same split: the cards have a ✎, the PDF heading has none.
+  'project.projekte': 'Teilprojekte',
+  'project.projektaufgaben': 'Teilprojekt-Aufgaben',
 
   // Landing-page sections. Overrides live in per-season settings while the landing's
   // layout and content are cross-season (seasons.json) — an accepted asymmetry.

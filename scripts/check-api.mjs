@@ -808,6 +808,86 @@ try {
     check('…and its project leaves with it', after.projects === before.projects - 1, `${before.projects} → ${after.projects}`);
   }
 
+  // ------------------------------------------------------------------ Teilprojekte
+  // A project may have Teilprojekte — one level, under the same artist. The rules are server
+  // invariants because the „+ Teilprojekte" button is only offered on a top-level page, and a
+  // button is not an invariant: a stale tab or a script can post any parent it likes.
+  console.log('\n== Teilprojekte: one level, same artist, gone with their parent');
+  {
+    const artist = await ok('POST', '/artists', { name: 'Septemberfestival' });
+    const other = await ok('POST', '/artists', { name: 'Anderes Festival' });
+    const seasonId = (await ok('GET', '/seasons')).activeId;
+    const stats = async () => (await ok('GET', '/seasons/stats'))[seasonId];
+    const parent = await ok('POST', '/projects', { artist_id: artist.id, code: 'K?', name: 'Elena' });
+    const sibling = await ok('POST', '/projects', { artist_id: artist.id, code: 'J', name: 'Jack' });
+    const before = await stats();
+
+    // The artist is the parent's, whatever the client sends — every artist roll-up reads
+    // `p.artist_id` one join deep.
+    const sub = await ok('POST', '/projects', { artist_id: other.id, parent_id: parent.id, code: 'K11', name: 'Café I' });
+    check('a Teilprojekt takes its parent\'s artist', sub.artist_id === artist.id && sub.parent_id === parent.id, JSON.stringify(sub));
+
+    const deeper = await req('POST', '/projects', { artist_id: artist.id, parent_id: sub.id, code: 'X', name: 'zu tief' });
+    check('a Teilprojekt cannot have Teilprojekte of its own', deeper.status === 400, `${deeper.status} ${JSON.stringify(deeper.body)}`);
+    const nested = await req('PATCH', `/projects/${parent.id}`, { parent_id: sibling.id });
+    check('a project with Teilprojekte cannot become one', nested.status === 400, `${nested.status} ${JSON.stringify(nested.body)}`);
+    const self = await req('PATCH', `/projects/${sibling.id}`, { parent_id: sibling.id });
+    check('nor can a project be its own parent', self.status === 400, String(self.status));
+    const moved = await req('PATCH', `/projects/${parent.id}`, { artist_id: other.id });
+    check('a project with Teilprojekte cannot change artist alone', moved.status === 400, String(moved.status));
+
+    const children = await ok('GET', `/projects?parent_id=${parent.id}`);
+    check('the parent_id filter lists the Teilprojekte', children.length === 1 && children[0].id === sub.id, JSON.stringify(children.map((p) => p.id)));
+    const card = (await ok('GET', '/dashboard')).artists.find((a) => a.id === artist.id);
+    check('the artist card counts top-level projects only', card.project_count === 2, String(card.project_count));
+    const after = await stats();
+    check('…and so does the season card', after.projects === before.projects, `${before.projects} → ${after.projects}`);
+
+    // The roll-up: `project_tree_id` is the project and its Teilprojekte, `project_id` the
+    // project alone — the page's attention list and its editable table.
+    const subTask = await ok('POST', '/tasks', { project_id: sub.id, title: 'Flügel stimmen' });
+    const ownTask = await ok('POST', '/tasks', { project_id: parent.id, title: 'Vertrag' });
+    const subEvent = await ok('POST', '/events', { project_id: sub.id, type: 'Auftritt', title: 'Café I', start_at: '2027-09-08' });
+    const tree = await ok('GET', `/tasks?project_tree_id=${parent.id}`);
+    check('the tree holds the project\'s own task and its Teilprojekt\'s', [ownTask.id, subTask.id].every((id) => tree.some((t) => t.id === id)), JSON.stringify(tree.map((t) => t.id)));
+    check('…the Teilprojekt\'s row names its parent', tree.find((t) => t.id === subTask.id)?.project_parent_id === parent.id);
+    const own = await ok('GET', `/tasks?project_id=${parent.id}`);
+    check('project_id alone keeps the Teilprojekt\'s task out', !own.some((t) => t.id === subTask.id));
+    const evTree = await ok('GET', `/events?project_tree_id=${parent.id}`);
+    check('events roll up the same way', evTree.some((e) => e.id === subEvent.id));
+    const byArtist = await ok('GET', `/tasks?resolved_artist_id=${artist.id}`);
+    check('the artist page reaches the Teilprojekt\'s task through p.artist_id', byArtist.some((t) => t.id === subTask.id));
+
+    // Trashing the parent hides the Teilprojekt everywhere a trashed artist hides a project.
+    await ok('DELETE', `/projects/${parent.id}`);
+    check('the Teilprojekt leaves the project list with its parent', !(await ok('GET', '/projects')).some((p) => p.id === sub.id));
+    check('…its page is a 404', (await req('GET', `/projects/${sub.id}`)).status === 404);
+    check('…its tasks leave the artist\'s lists', !(await ok('GET', `/tasks?resolved_artist_id=${artist.id}`)).some((t) => t.id === subTask.id));
+    check('…its events leave the season\'s', !(await ok('GET', '/events')).some((e) => e.id === subEvent.id));
+    check('…search no longer finds it', (await ok('GET', '/search?q=Café I')).projects.length === 0);
+    const moveIn = await req('POST', `/tasks/${ownTask.id}/move`, { project_id: sub.id });
+    check('…and a task cannot be moved into it', moveIn.status === 400, String(moveIn.status));
+    const under = await req('POST', '/projects', { artist_id: artist.id, parent_id: parent.id, code: 'K12', name: 'neu' });
+    check('a Teilprojekt cannot be created under a trashed project', under.status === 400, String(under.status));
+    const trash = (await ok('GET', '/deleted')).find((r) => r.type === 'project' && r.id === parent.id);
+    check('the trash counts the Teilprojekt with its parent', trash?.dependents?.byType?.project === 1, JSON.stringify(trash?.dependents));
+
+    await ok('POST', `/projects/${parent.id}/restore`);
+    check('restoring the parent brings the Teilprojekt back', (await req('GET', `/projects/${sub.id}`)).status === 200);
+    const deps = await ok('GET', `/projects/${parent.id}/dependents`);
+    check('the delete preview counts it too', deps.byType.project === 1, JSON.stringify(deps));
+
+    // A season copy keeps the hierarchy — ids are preserved, so parent_id stays linked — and
+    // leaves behind a Teilprojekt whose parent is in the Papierkorb, which the source hides.
+    const hidden = await ok('POST', '/projects', { artist_id: artist.id, code: 'J2', name: 'Unter Jack' , parent_id: sibling.id });
+    await ok('DELETE', `/projects/${sibling.id}`);
+    const copy = await ok('POST', '/seasons', { label: 'Kopie mit Teilprojekten', copyFrom: seasonId, includeProjects: true });
+    const copied = await ok('GET', '/projects', undefined, { 'x-auftakt-season': String(copy.id) });
+    check('the copy carries the Teilprojekt under its parent', copied.find((p) => p.id === sub.id)?.parent_id === parent.id, JSON.stringify(copied.find((p) => p.id === sub.id)));
+    check('…and leaves one whose parent is trashed behind', !copied.some((p) => p.id === hidden.id));
+    await ok('POST', `/projects/${sibling.id}/restore`);
+  }
+
   // ------------------------------------------------------- the baseline order (WP-32, was TTU-11)
   // What the API returns when no sort rule is in effect is what the client keeps: `sortTasks`
   // short-circuits on an empty rule list. So the ORDER BY may rank by nothing the user cannot see

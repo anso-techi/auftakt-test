@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
 import type { Project, Task, TaskPlacement } from '../api/types';
@@ -51,6 +51,16 @@ export function MoveTaskDialog({ task, onClose }: { task: Task; onClose: () => v
   const descendants = useMemo(() => descendantsOf(allTasks, task.id), [allTasks, task.id]);
 
   const artistName = useMemo(() => new Map(artists.map((a) => [a.id, a.name])), [artists]);
+  // A Teilprojekt is listed as „Eltern › Teilprojekt", right under its parent: two fellows can
+  // each have a „K11", and the parent is what tells them apart.
+  const byId = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
+  const optionLabel = useCallback(
+    (p: Project): string => {
+      const parent = p.parent_id != null ? byId.get(p.parent_id) : undefined;
+      return parent ? `${parent.code || parent.name} › ${projectLabel(p)}` : projectLabel(p);
+    },
+    [byId],
+  );
 
   // The current location is excluded from the picker — moving „nach hier" is meaningless.
   const current =
@@ -61,17 +71,21 @@ export function MoveTaskDialog({ task, onClose }: { task: Task; onClose: () => v
   // separate queries and a move must never target a project whose artist arrived trashed in one of
   // them. Offering it moved the task somewhere the user cannot navigate to, and the sort then filed
   // it under an empty artist name at the top of the picker.
-  const projectOptions = useMemo(
-    () =>
-      projects
-        .filter((p) => `p${p.id}` !== current && artistName.has(p.artist_id))
-        .sort(
-          (x, y) =>
-            (artistName.get(x.artist_id) ?? '').localeCompare(artistName.get(y.artist_id) ?? '') ||
-            projectLabel(x).localeCompare(projectLabel(y)),
-        ),
-    [projects, current, artistName],
-  );
+  //
+  // Sorted by the top-level project first, so each Teilprojekt sits directly under its parent.
+  const projectOptions = useMemo(() => {
+    const head = (p: Project): Project => (p.parent_id != null ? (byId.get(p.parent_id) ?? p) : p);
+    return projects
+      .filter((p) => `p${p.id}` !== current && artistName.has(p.artist_id))
+      .sort(
+        (x, y) =>
+          (artistName.get(x.artist_id) ?? '').localeCompare(artistName.get(y.artist_id) ?? '') ||
+          projectLabel(head(x)).localeCompare(projectLabel(head(y))) ||
+          head(x).id - head(y).id ||
+          Number(x.parent_id != null) - Number(y.parent_id != null) ||
+          projectLabel(x).localeCompare(projectLabel(y)),
+      );
+  }, [projects, current, artistName, byId]);
 
   const overviewLabel = saison ? `Übersicht — ${saison}` : 'Übersicht';
   const currentLabel =
@@ -90,8 +104,8 @@ export function MoveTaskDialog({ task, onClose }: { task: Task; onClose: () => v
   const targetLabel = (value: string): string => {
     if (value.startsWith('a')) return `${artistName.get(Number(value.slice(1))) ?? ''} · Allgemein`;
     if (value.startsWith('p')) {
-      const p = projects.find((x) => x.id === Number(value.slice(1)));
-      return p ? projectLabel(p) : '';
+      const p = byId.get(Number(value.slice(1)));
+      return p ? optionLabel(p) : '';
     }
     return overviewLabel;
   };
@@ -200,7 +214,7 @@ export function MoveTaskDialog({ task, onClose }: { task: Task; onClose: () => v
               <optgroup label="Projekte">
                 {projectOptions.map((p) => (
                   <option key={p.id} value={`p${p.id}`}>
-                    {projectLabel(p)}
+                    {optionLabel(p)}
                     {artistName.has(p.artist_id) ? ` (${artistName.get(p.artist_id)})` : ''}
                   </option>
                 ))}

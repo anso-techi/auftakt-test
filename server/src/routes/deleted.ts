@@ -27,9 +27,14 @@ const LIST_SQL: Record<DeletedType, string> = {
   artist: `SELECT id, name AS label, NULL AS sublabel, deleted_at,
              datetime(deleted_at, '+${PURGE_AFTER_DAYS} days') AS purge_at
            FROM artists WHERE deleted_at IS NOT NULL`,
-  project: `SELECT p.id, p.code || ' · ' || p.name AS label, a.name AS sublabel, p.deleted_at,
+  // A Teilprojekt names its parent after the artist, so two „K11" under different fellows stay
+  // tellable apart in the list.
+  project: `SELECT p.id, p.code || ' · ' || p.name AS label,
+              COALESCE(a.name || ' · ' || pp.code, a.name) AS sublabel, p.deleted_at,
               datetime(p.deleted_at, '+${PURGE_AFTER_DAYS} days') AS purge_at
-            FROM projects p LEFT JOIN artists a ON a.id = p.artist_id
+            FROM projects p
+            LEFT JOIN artists a ON a.id = p.artist_id
+            LEFT JOIN projects pp ON pp.id = p.parent_id
             WHERE p.deleted_at IS NOT NULL`,
   contact: `SELECT c.id, c.name AS label, COALESCE(a.name, p.code) AS sublabel, c.deleted_at,
               datetime(c.deleted_at, '+${PURGE_AFTER_DAYS} days') AS purge_at

@@ -12,8 +12,9 @@ import type { TaskOrder, TaskScope } from './query';
  * never user input.
  */
 export const parentJoins = (alias: string): string => `
-LEFT JOIN projects p ON p.id = ${alias}.project_id AND p.deleted_at IS NULL
-LEFT JOIN artists  a ON a.id = COALESCE(${alias}.artist_id, p.artist_id) AND a.deleted_at IS NULL`;
+LEFT JOIN projects p  ON p.id = ${alias}.project_id AND p.deleted_at IS NULL
+LEFT JOIN projects pp ON pp.id = p.parent_id AND pp.deleted_at IS NULL
+LEFT JOIN artists  a  ON a.id = COALESCE(${alias}.artist_id, p.artist_id) AND a.deleted_at IS NULL`;
 
 /**
  * …and the row goes with its parent: a task whose owning project or artist is in the trash is
@@ -21,11 +22,17 @@ LEFT JOIN artists  a ON a.id = COALESCE(${alias}.artist_id, p.artist_id) AND a.d
  * no parent at all (season-wide "Festival" todos) are unaffected — both sides are NULL.
  * `parent_id` plays no part here, so an orphan subtask under a trashed parent task still shows.
  *
+ * A Teilprojekt adds one more owner: `pp`, its parent project. Trashing a project hides its
+ * Teilprojekte (crud.ts `parents`), so their rows have to leave the lists with them. Only one
+ * level exists, so one more join is the whole chain; the artist stays `p.artist_id` because a
+ * Teilprojekt always carries its parent's artist.
+ *
  * Paired with `parentJoins(alias)`, which is what makes `p`/`a` NULL for a trashed parent. Global
  * search reaches for both so its hits cannot outlive the lists they link to (SHL-07).
  */
 export const parentLive = (alias: string): string => `
   (${alias}.project_id IS NULL OR p.id IS NOT NULL)
+  AND (p.parent_id IS NULL OR pp.id IS NOT NULL)
   AND (COALESCE(${alias}.artist_id, p.artist_id) IS NULL OR a.id IS NOT NULL)`;
 
 /** Denormalised task select: each task resolves to its owning artist (direct or via project). */
@@ -36,7 +43,8 @@ SELECT t.*,
   a.color AS artist_color,
   p.code  AS project_code,
   p.name  AS project_name,
-  p.color AS project_color
+  p.color AS project_color,
+  p.parent_id AS project_parent_id
 FROM tasks t${parentJoins('t')}
 `;
 
@@ -81,6 +89,11 @@ const archivedCond = (): string =>
 
 export interface TaskQuery {
   projectId?: unknown;
+  /**
+   * A project *and its Teilprojekte*: the roll-up a project page shows in „Braucht Aufmerksamkeit"
+   * and its card chips, the way an artist page rolls up its projects through `resolvedArtistId`.
+   */
+  projectTreeId?: unknown;
   artistId?: unknown;
   resolvedArtistId?: unknown;
   scope?: TaskScope;
@@ -95,6 +108,10 @@ export function listTasks(db: Database.Database, q: TaskQuery = {}): unknown[] {
   if (q.projectId != null) {
     where.push('t.project_id = ?');
     params.push(q.projectId);
+  }
+  if (q.projectTreeId != null) {
+    where.push('(t.project_id = ? OR p.parent_id = ?)');
+    params.push(q.projectTreeId, q.projectTreeId);
   }
   if (q.artistId != null) {
     where.push('t.artist_id = ?');
@@ -131,7 +148,8 @@ SELECT e.*,
   a.color AS artist_color,
   p.code  AS project_code,
   p.name  AS project_name,
-  p.color AS project_color
+  p.color AS project_color,
+  p.parent_id AS project_parent_id
 FROM events e${parentJoins('e')}
 `;
 
@@ -141,6 +159,8 @@ const EVENT_ORDER = 'ORDER BY e.start_at ASC, e.id ASC';
 
 export interface EventQuery {
   projectId?: unknown;
+  /** A project and its Teilprojekte — see `TaskQuery.projectTreeId`. */
+  projectTreeId?: unknown;
   artistId?: unknown;
   resolvedArtistId?: unknown;
   /** Season-level events only: no artist, no project (WP-47). */
@@ -154,6 +174,10 @@ export function listEvents(db: Database.Database, q: EventQuery = {}): unknown[]
   if (q.projectId != null) {
     where.push('e.project_id = ?');
     params.push(q.projectId);
+  }
+  if (q.projectTreeId != null) {
+    where.push('(e.project_id = ? OR p.parent_id = ?)');
+    params.push(q.projectTreeId, q.projectTreeId);
   }
   if (q.artistId != null) {
     where.push('e.artist_id = ?');

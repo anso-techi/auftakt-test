@@ -1,20 +1,19 @@
 import { useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
-import { type Contact, type Task } from '../api/types';
+import { type Contact } from '../api/types';
 import { Spinner, ErrorState, LoadError } from '../components/ui';
 import { isValidId } from '../lib/routeParams';
 import { Markdown } from '../components/Markdown';
 import {
-  Empty,
   PrintContacts,
   PrintEvents,
   PrintFallback,
   PrintHeader,
   PrintPage,
+  PrintTaskTable,
   Section,
 } from '../components/PrintSheet';
-import { formatDate } from '../lib/dates';
 import { useArtistNoun, useDoneValue, useLabel, useSaison } from '../hooks';
 
 export function PrintArtist() {
@@ -115,26 +114,5 @@ export function PrintArtist() {
         <PrintTaskTable tasks={projectOpen} />
       </Section>
     </PrintPage>
-  );
-}
-
-/** Checkbox list of open tasks; the project code rides along as a `[K-code]` tag when present. */
-function PrintTaskTable({ tasks }: { tasks: Task[] }) {
-  if (tasks.length === 0) return <Empty />;
-  return (
-    <table className="w-full text-sm">
-      <tbody>
-        {tasks.map((t) => (
-          <tr key={t.id} className="border-b border-neutral-100 align-top">
-            <td className="w-4 py-1 pr-2">☐</td>
-            <td className="py-1 pr-3">
-              {t.title}
-              {t.project_code ? <span className="ml-1 text-neutral-400">[{t.project_code}]</span> : ''}
-            </td>
-            <td className="w-24 py-1 text-neutral-500">{t.due_date ? formatDate(t.due_date) : ''}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
   );
 }

@@ -10,9 +10,12 @@ dashboardRouter.get('/', (_req, res) => {
     .prepare('SELECT * FROM artists WHERE deleted_at IS NULL ORDER BY sort_order ASC, name ASC')
     .all() as Array<{ id: number }>;
 
+  // Top-level projects only: the number on the card is the number of cards on the artist page,
+  // where Teilprojekte sit one level further down, on their parent's page.
   const projCounts = db
     .prepare(
-      'SELECT artist_id AS aid, COUNT(*) AS n FROM projects WHERE deleted_at IS NULL GROUP BY artist_id',
+      `SELECT artist_id AS aid, COUNT(*) AS n FROM projects
+        WHERE deleted_at IS NULL AND parent_id IS NULL GROUP BY artist_id`,
     )
     .all() as Array<{ aid: number; n: number }>;
 

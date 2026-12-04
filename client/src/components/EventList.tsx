@@ -20,6 +20,7 @@ export function EventList({
   eventTypes,
   emptyLabel = 'Keine Termine.',
   showProject = false,
+  ownProjectId,
 }: {
   /** Heading id — the text itself lives in `lib/labels.ts` and is user-renameable. */
   titleKey: LabelKey;
@@ -29,6 +30,12 @@ export function EventList({
   eventTypes: CustomColumnOption[];
   emptyLabel?: string;
   showProject?: boolean;
+  /**
+   * With `showProject`, the project whose page this is: its own events need no badge, only the
+   * rolled-up ones from its Teilprojekte do — the way an artist page badges project events and
+   * leaves its own unmarked.
+   */
+  ownProjectId?: number;
 }) {
   const invalidate = useInvalidateAll();
   const del = useUndoableDelete();
@@ -70,7 +77,7 @@ export function EventList({
             >
               {opt?.label ?? ev.type}
             </span>
-            {showProject && ev.project_id && ev.project_code && (
+            {showProject && ev.project_id && ev.project_id !== ownProjectId && ev.project_code && (
               <ProjectBadge
                 code={ev.project_code}
                 projectId={ev.project_id}

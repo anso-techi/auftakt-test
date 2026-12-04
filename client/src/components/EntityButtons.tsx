@@ -283,13 +283,28 @@ function projectFields(statuses: CustomColumnOption[], fallback: string, fallbac
   ];
 }
 
-export function NewProjectButton({ artistId, artistColor }: { artistId: number; artistColor: string }) {
+/**
+ * „+ Projekte" under an artist's project cards, or „+ Teilprojekte" under a project's own cards
+ * when `parentId` is given. The server derives a Teilprojekt's artist from its parent; sending the
+ * same id along keeps the payload valid for the `required` check either way.
+ */
+export function NewProjectButton({
+  artistId,
+  artistColor,
+  parentId,
+}: {
+  artistId: number;
+  artistColor: string;
+  /** Create a Teilprojekt of this project instead of a top-level project. */
+  parentId?: number;
+}) {
   const invalidate = useInvalidateAll();
   const statuses = useProjectStatusOptions();
   const [open, setOpen] = useState(false);
-  // Follow the „Projekte" heading rename — this button sits under the artist page's
-  // `artist.projekte` section, so it tracks that key (same fix as „+ Künstler" above).
-  const projekteLabel = useLabel()('artist.projekte');
+  // Follow the heading rename — this button sits under the artist page's `artist.projekte`
+  // section, or the project page's `project.projekte`, so it tracks that key (same fix as
+  // „+ Künstler" above).
+  const projekteLabel = useLabel()(parentId == null ? 'artist.projekte' : 'project.projekte');
   return (
     <>
       <Btn variant="primary" onClick={() => setOpen(true)}>
@@ -297,7 +312,7 @@ export function NewProjectButton({ artistId, artistColor }: { artistId: number; 
       </Btn>
       {open && (
         <RecordFormModal
-          title="Neues Projekt"
+          title={parentId == null ? 'Neues Projekt' : 'Neues Teilprojekt'}
           // The exact shade keys off the project id (projectShade), which doesn't exist yet —
           // preview the artist colour and say so rather than showing a grey that never renders.
           fields={projectFields(
@@ -307,7 +322,11 @@ export function NewProjectButton({ artistId, artistColor }: { artistId: number; 
           )}
           initial={{ status: statuses[0]?.value ?? '' }}
           onSubmit={async (v) => {
-            await api.projects.create({ ...projectPayload(v), artist_id: artistId });
+            await api.projects.create({
+              ...projectPayload(v),
+              artist_id: artistId,
+              ...(parentId == null ? {} : { parent_id: parentId }),
+            });
             await invalidate();
           }}
           onClose={() => setOpen(false)}
@@ -321,6 +340,8 @@ export function EditProjectButton({ project, artistColor }: { project: Project; 
   const undoablePatch = useUndoablePatch();
   const statuses = useProjectStatusOptions();
   const [open, setOpen] = useState(false);
+  const isSub = project.parent_id != null;
+  const noun = isSub ? 'Teilprojekt' : 'Projekt';
   return (
     <>
       <Btn variant="subtle" onClick={() => setOpen(true)}>
@@ -328,7 +349,7 @@ export function EditProjectButton({ project, artistColor }: { project: Project; 
       </Btn>
       {open && (
         <RecordFormModal
-          title="Projekt bearbeiten"
+          title={`${noun} bearbeiten`}
           // Pass null, not project.color: the fallback must be the *inherited* shade, which is
           // what renders once the user clears the field — not an echo of the explicit colour.
           fields={projectFields(
@@ -342,7 +363,7 @@ export function EditProjectButton({ project, artistColor }: { project: Project; 
               res: api.projects,
               row: project,
               patch: projectPayload(v),
-              label: 'Änderung am Projekt',
+              label: `Änderung am ${noun}`,
             });
           }}
           onClose={() => setOpen(false)}
@@ -353,8 +374,9 @@ export function EditProjectButton({ project, artistColor }: { project: Project; 
               // The header shows „CODE · Name"; the dialog names the row the same way the trash
               // will, so the user recognises the entry they are about to look for there.
               name={project.code ? `${project.code} · ${project.name}` : project.name}
-              noun="Projekt"
-              redirectTo={`/artist/${project.artist_id}`}
+              noun={noun}
+              // A Teilprojekt goes back to the page its card sits on: its parent's.
+              redirectTo={isSub ? `/project/${project.parent_id}` : `/artist/${project.artist_id}`}
               onDone={() => setOpen(false)}
             />
           }

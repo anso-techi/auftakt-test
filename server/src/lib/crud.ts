@@ -13,8 +13,12 @@ export interface CrudOptions {
   required?: string[];
   /** Query params (?x=) that become equality filters on the default list. */
   filters?: string[];
-  /** The owning row, for a table that reaches its parent by one FK — see `parentTrashed` below. */
-  parent?: { table: string; column: string };
+  /**
+   * The owning rows, for a table that reaches its parents by plain FKs — see `parentTrashed`
+   * below. A row is hidden as soon as *any* of them is trashed: a Teilprojekt names its artist and
+   * its parent project, and leaves the lists with either.
+   */
+  parents?: Array<{ table: string; column: string }>;
   /** ORDER BY clause for the default list (without the keyword). */
   order?: string;
   /** Columns stored as JSON text; object/array values are stringified. */
@@ -82,7 +86,7 @@ export function crudRouter(opts: CrudOptions): Router {
     writable,
     required = [],
     filters = [],
-    parent,
+    parents = [],
     order,
     jsonColumns = [],
     transform,
@@ -112,20 +116,29 @@ export function crudRouter(opts: CrudOptions): Router {
    * as a live reference that keeps the parent from being destroyed (SDL-01). Nothing in the UI can
    * reach the writes anyway once GET is a 404.
    */
-  const parentLive = parent
-    ? `(${table}.${parent.column} IS NULL OR EXISTS (SELECT 1 FROM ${parent.table} pl` +
-      ` WHERE pl.id = ${table}.${parent.column} AND pl.deleted_at IS NULL))`
-    : null;
+  //
+  // The alias `pl` is what keeps a self-reference honest: for `projects.parent_id` the subquery
+  // reads `projects pl`, so the unaliased `projects.parent_id` can only name the outer row.
+  const parentLive =
+    parents.length > 0
+      ? parents
+          .map(
+            (parent) =>
+              `(${table}.${parent.column} IS NULL OR EXISTS (SELECT 1 FROM ${parent.table} pl` +
+              ` WHERE pl.id = ${table}.${parent.column} AND pl.deleted_at IS NULL))`,
+          )
+          .join(' AND ')
+      : null;
 
-  const parentTrashed = (row: Row): boolean => {
-    if (!parent) return false;
-    const fk = row[parent.column];
-    if (fk === null || fk === undefined) return false;
-    const live = getDb()
-      .prepare(`SELECT 1 FROM ${parent.table} WHERE id = ? AND deleted_at IS NULL`)
-      .get(fk);
-    return live === undefined;
-  };
+  const parentTrashed = (row: Row): boolean =>
+    parents.some((parent) => {
+      const fk = row[parent.column];
+      if (fk === null || fk === undefined) return false;
+      const live = getDb()
+        .prepare(`SELECT 1 FROM ${parent.table} WHERE id = ? AND deleted_at IS NULL`)
+        .get(fk);
+      return live === undefined;
+    });
 
   const defaultList: RequestHandler = (req, res) => {
     const db = getDb();

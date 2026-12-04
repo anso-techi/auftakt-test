@@ -947,8 +947,8 @@ export async function runReorder(fixtures) {
 
   // And the gesture that turns the first shape into the second, which is the whole mechanism in one
   // click. `move()` persists `full` — the *merged* array — so one ▲ on „Kontakte“ writes down
-  // „Dokumente“ at the end and the two hidden Einblicke with it, although the user touched
-  // none of the three. In the `sorted` copy, because it writes; `copySeasonData` carries `layout`
+  // „Dokumente“ at the end and the hidden built-ins with it — „Teilprojekte“ and the two
+  // Einblicke — although the user touched none of the four. In the `sorted` copy, because it writes; `copySeasonData` carries `layout`
   // and preserves ids, so project 3 is the same shape there as it is on the demo.
   const axF = await open(context, '/project/3');
   await pin(axF, sorted.id, '/project/3');
@@ -963,14 +963,14 @@ export async function runReorder(fixtures) {
     8000,
   );
   check(
-    'eine einzige Bewegung schreibt die ganze zusammengeführte Liste fest — „Dokumente“ hinten und die zwei ausgeblendeten Einblicke dazu, obwohl keiner der drei angefasst wurde',
+    'eine einzige Bewegung schreibt die ganze zusammengeführte Liste fest — „Dokumente“ hinten und „Teilprojekte“ und die zwei Einblicke ausgeblendet dazu, obwohl keiner der vier angefasst wurde',
     axFOn &&
       axFUp &&
       axFBefore !== null &&
       axFBefore.join(' ') === 'aufgaben:full termine:half kontakte:half' &&
       axFAfter !== null &&
       axFAfter.join(' ') ===
-        'aufgaben:full kontakte:half termine:half links:half stats:full·versteckt aufmerksamkeit:full·versteckt',
+        'aufgaben:full kontakte:half termine:half projekte:full·versteckt links:half stats:full·versteckt aufmerksamkeit:full·versteckt',
     `Modus ${axFOn}, ▲ ${axFUp} | vorher ${axFBefore?.join(' ') ?? 'kein eigenes Layout'} | nachher ${axFAfter?.join(' ') ?? 'kein eigenes Layout'}`,
   );
   await axF.close().catch(() => {});

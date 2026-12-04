@@ -7,6 +7,11 @@ Diese Datei beginnt mit der ersten Version, die nach dem 16. August 2026 erschie
 Versionen und die technische Historie stehen auf der
 [Releases-Seite](https://github.com/andrewendlinger/auftakt/releases).
 
+## Unveröffentlicht
+
+- 📁 **Teilprojekte**
+  Ein Projekt bekommt über „+ Bereich“ eigene Teilprojekte.
+
 ## 0.12.2 — 30. November 2026
 
 - 🔒 **Sicherheitsupdates**
