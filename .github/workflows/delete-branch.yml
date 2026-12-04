@@ -1,0 +1,59 @@
+# Löscht einen Branch in diesem Fork.
+#
+# Lebt nur im Fork anso-techi/auftakt-test (nie im Hauptrepo). Claude-Sitzungen können selbst
+# keine Branches löschen (Git-Proxy und API-Proxy der Sitzung verweigern das, das GitHub-Plugin hat
+# kein Werkzeug dafür), starten also diesen Workflow über gha.sh. Er löscht nur `claude/*` und
+# `vorschau/*`, nie `main`, und nie einen Branch, an dem noch ein offener PR hängt (upstream oder
+# hier): GitHub würde den PR sonst schließen. `dry_run` prüft nur und löscht nichts.
+
+name: Branch löschen
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: Branch, der gelöscht wird (claude/… oder vorschau/…)
+        required: true
+      dry_run:
+        description: Nur prüfen, nichts löschen
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  delete:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Prüfen und löschen
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ inputs.branch }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          UPSTREAM: andrewendlinger/auftakt
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; echo "Abgebrochen: $1" >> "$GITHUB_STEP_SUMMARY"; exit 1; }
+
+          [[ "$BRANCH" =~ ^(claude|vorschau)/[A-Za-z0-9._-]+$ ]] \
+            || fail "Nur claude/… und vorschau/… dürfen gelöscht werden, nicht „$BRANCH“."
+
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$BRANCH" --jq .object.sha) \
+            || fail "Branch „$BRANCH“ gibt es nicht."
+
+          # Schlägt eine der Abfragen fehl, bricht der Lauf ab: lieber nichts löschen als blind.
+          for repo in "$UPSTREAM" "$GITHUB_REPOSITORY"; do
+            open=$(gh api -X GET "repos/$repo/pulls" -f state=open -f head="$GITHUB_REPOSITORY_OWNER:$BRANCH" \
+              --jq 'map(.html_url) | join(" ")')
+            [ -z "$open" ] || fail "An „$BRANCH“ hängt ein offener PR ($open); Löschen würde ihn schließen."
+          done
+
+          echo "„$BRANCH“ steht auf \`$sha\`." >> "$GITHUB_STEP_SUMMARY"
+          if [ "$DRY_RUN" = true ]; then
+            echo "Probelauf: nichts gelöscht." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$BRANCH"
+          echo "Gelöscht. Wiederherstellen: \`git push origin $sha:refs/heads/$BRANCH\`" >> "$GITHUB_STEP_SUMMARY"
