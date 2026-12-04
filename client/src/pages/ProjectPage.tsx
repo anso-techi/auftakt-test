@@ -300,7 +300,7 @@ export function ProjectPage() {
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
               <div className="text-xs font-semibold uppercase tracking-wider text-neutral-500">
-                <EditableLabel k="project.kicker" />
+                <EditableLabel k={parentId != null ? 'project.teilkicker' : 'project.kicker'} />
                 {artist ? ` · ${artist.name}` : ''}
                 {parentProject ? ` · ${parentProject.name}` : ''}
               </div>

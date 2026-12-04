@@ -57,6 +57,9 @@ export const LABEL_DEFAULTS = {
   // `artist.projektaufgaben`, with the same split: the cards have a ✎, the PDF heading has none.
   'project.projekte': 'Teilprojekte',
   'project.projektaufgaben': 'Teilprojekt-Aufgaben',
+  // The line above a Teilprojekt's H1. Not `project.kicker`: a festival that renamed its projects
+  // („Fellow") would otherwise label every Teilprojekt as one of them.
+  'project.teilkicker': 'Teilprojekt',
 
   // Landing-page sections. Overrides live in per-season settings while the landing's
   // layout and content are cross-season (seasons.json) — an accepted asymmetry.
