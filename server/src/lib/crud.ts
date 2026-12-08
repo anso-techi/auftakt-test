@@ -1,6 +1,8 @@
 import { Router, type RequestHandler } from 'express';
 import { getDb } from '../db';
 import { HttpError } from './query';
+import { transaction, type SqlValue } from './sqlite';
+import { BATCHED_TABLES, openBatch, restoreBatch, trashRows, type BatchedTable } from './trash';
 
 type Body = Record<string, unknown>;
 type Row = Record<string, unknown>;
@@ -9,19 +11,28 @@ export interface CrudOptions {
   table: string;
   /** Columns a client is allowed to set. */
   writable: string[];
+  /**
+   * Writable on create only. A PATCH carrying one with the stored value passes (a whole-row patch
+   * from a form); one that changes it is a 400 with `createOnlyMessage` — it needs its own route.
+   */
+  createOnly?: string[];
+  createOnlyMessage?: string;
   /** Columns that must be present & non-empty on create. */
   required?: string[];
   /** Query params (?x=) that become equality filters on the default list. */
   filters?: string[];
-  /** The owning row, for a table that reaches its parent by one FK — see `parentTrashed` below. */
-  parent?: { table: string; column: string };
   /** ORDER BY clause for the default list (without the keyword). */
   order?: string;
   /** Columns stored as JSON text; object/array values are stringified. */
   jsonColumns?: string[];
-  /** Adjust the payload before write (e.g. derive erledigt_am from status). */
+  /** Adjust the payload before write (e.g. derive erledigt_am from status). Runs inside the write's transaction. */
   transform?: (body: Body, ctx: { mode: 'create' | 'update'; existing?: Row }) => Body;
-  /** Replace the default list handler (used for denormalised joins). */
+  /**
+   * Follow-up writes in the same transaction, after the row is written (a task's subtasks follow
+   * its Bereich). What it returns is merged into the response.
+   */
+  afterWrite?: (ctx: { mode: 'create' | 'update'; row: Row; before?: Row }) => Body | void;
+  /** Replace the default list handler. */
   customList?: RequestHandler;
 }
 
@@ -31,10 +42,43 @@ function pick(src: Body, keys: string[]): Body {
   return out;
 }
 
-function coerce(v: unknown): unknown {
+/**
+ * Columns with SQLite's NUMERIC or INTEGER affinity, per table: the ones that store numeric-looking
+ * text as a number. SQLite's rule — a type containing INT is INTEGER; else CHAR, CLOB or TEXT is
+ * TEXT, BLOB or none is BLOB, REAL, FLOA or DOUB is REAL; anything else NUMERIC.
+ */
+const numericColumns = new Map<string, Set<string>>();
+
+function numericColumnsOf(table: string): Set<string> {
+  let cols = numericColumns.get(table);
+  if (!cols) {
+    const info = getDb().prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string; type: string }>;
+    cols = new Set(
+      info.filter((c) => /INT/i.test(c.type) || !/CHAR|CLOB|TEXT|BLOB|REAL|FLOA|DOUB|^$/i.test(c.type)).map((c) => c.name),
+    );
+    numericColumns.set(table, cols);
+  }
+  return cols;
+}
+
+function coerce(v: unknown, numericColumn: boolean): SqlValue {
   if (typeof v === 'boolean') return v ? 1 : 0;
   if (v === undefined) return null;
-  return v;
+  // A nested object or array in a non-JSON column. better-sqlite3 refused it with a TypeError;
+  // node:sqlite reads an object in *first* position as a named-parameter map instead, binds
+  // nothing for it and shifts every later value one placeholder left — `{"name": [], "notes":
+  // "x"}` would store an artist called „x". Refuse it the way the old driver did.
+  if (typeof v === 'object' && v !== null && !ArrayBuffer.isView(v)) {
+    throw new TypeError('SQLite can only bind numbers, strings, bigints, buffers, and null');
+  }
+  // An integer beyond 2^53 is stored as INTEGER (a numeric column turns text like "1e18" into
+  // one too), and node:sqlite refuses to *read* it back — better-sqlite3 lost precision instead.
+  // Stored once, every list holding the row would answer 500, with no way to repair it in the UI.
+  const n = typeof v === 'number' ? v : numericColumn && typeof v === 'string' && v.trim() ? Number(v) : NaN;
+  if (Number.isInteger(n) && !Number.isSafeInteger(n)) {
+    throw new HttpError(400, 'Die Zahl ist zu groß.');
+  }
+  return v as SqlValue;
 }
 
 function applyJson(body: Body, jsonColumns: string[]): void {
@@ -46,7 +90,7 @@ function applyJson(body: Body, jsonColumns: string[]): void {
 }
 
 function one(table: string, id: unknown): Row | undefined {
-  return getDb().prepare(`SELECT * FROM ${table} WHERE id = ?`).get(id) as Row | undefined;
+  return getDb().prepare(`SELECT * FROM ${table} WHERE id = ?`).get(id as SqlValue) as Row | undefined;
 }
 
 /** `#rgb` / `#rrggbb`, with the `#` optional — exactly what hexToRgb (client/src/lib/colors.ts) parses. */
@@ -76,16 +120,34 @@ function checkColor(body: Body): void {
   }
 }
 
+/** A required column in the words a toast shows. */
+const FIELD_NAMES: Record<string, string> = {
+  title: 'Titel',
+  name: 'Name',
+  label: 'Bezeichnung',
+  plural: 'Mehrzahl',
+  color: 'Farbe',
+  type: 'Typ',
+  page_id: 'Seite',
+  parent_id: 'Übergeordnete Seite',
+  type_id: 'Seitentyp',
+  bereich_key: 'Bereich',
+};
+const missing = (key: string): string => `${FIELD_NAMES[key] ?? key} fehlt.`;
+const GONE = 'Der Eintrag existiert nicht mehr.';
+
 export function crudRouter(opts: CrudOptions): Router {
   const {
     table,
     writable,
     required = [],
+    createOnly = [],
+    createOnlyMessage = 'Dieses Feld lässt sich nachträglich nicht ändern.',
     filters = [],
-    parent,
     order,
     jsonColumns = [],
     transform,
+    afterWrite,
     customList,
   } = opts;
   const r = Router();
@@ -94,44 +156,10 @@ export function crudRouter(opts: CrudOptions): Router {
   // client-writable is validated by construction, with nothing to remember to add here.
   const validatesColor = writable.includes('color');
 
-  /*
-   * `parentLive` (lib/queries.ts), for a table that reaches its owner by a single foreign key
-   * instead of the `parentJoins` pair.
-   *
-   * A soft delete stamps one row, so a child of a trashed parent still reads `deleted_at IS NULL`
-   * and an unqualified list keeps serving it. Tasks and events leave the live lists with their
-   * parent (SDL-03); projects did not, because they find their artist without a join. The result
-   * was a project page that rendered — its own row is live — with no artist name and an empty task
-   * table, for a project that search, „Verschieben" and the artist page all hide (WP-34).
-   *
-   * A NULL foreign key is *no* parent rather than a dead one, matching `parentLive`: that is what
-   * keeps unowned rows visible on the tables where the FK is optional.
-   *
-   * **Reads only, deliberately.** PATCH/DELETE/restore stay reachable on a hidden row: restoring
-   * the parent has to bring the child back exactly as it was, and `purgeExpired` still counts it
-   * as a live reference that keeps the parent from being destroyed (SDL-01). Nothing in the UI can
-   * reach the writes anyway once GET is a 404.
-   */
-  const parentLive = parent
-    ? `(${table}.${parent.column} IS NULL OR EXISTS (SELECT 1 FROM ${parent.table} pl` +
-      ` WHERE pl.id = ${table}.${parent.column} AND pl.deleted_at IS NULL))`
-    : null;
-
-  const parentTrashed = (row: Row): boolean => {
-    if (!parent) return false;
-    const fk = row[parent.column];
-    if (fk === null || fk === undefined) return false;
-    const live = getDb()
-      .prepare(`SELECT 1 FROM ${parent.table} WHERE id = ? AND deleted_at IS NULL`)
-      .get(fk);
-    return live === undefined;
-  };
-
   const defaultList: RequestHandler = (req, res) => {
     const db = getDb();
     const where = ['deleted_at IS NULL'];
-    if (parentLive) where.push(parentLive);
-    const params: unknown[] = [];
+    const params: SqlValue[] = [];
     for (const f of filters) {
       const val = req.query[f];
       // An empty value means "no filter", exactly as numParam (lib/query.ts) reads it. Binding
@@ -176,10 +204,10 @@ export function crudRouter(opts: CrudOptions): Router {
       const stmt = db.prepare(
         `UPDATE ${table} SET sort_order = ? WHERE id = ? AND deleted_at IS NULL`,
       );
-      db.transaction(() => {
+      transaction(db, () => {
         let changed = 0;
         ids.forEach((id, i) => {
-          changed += stmt.run(i, id).changes;
+          changed += Number(stmt.run(i, id).changes);
         });
         // A stale or since-deleted id matched nothing, so the order the client believes it saved
         // is not the order on disk. Roll the batch back rather than commit half of it — callers
@@ -196,78 +224,109 @@ export function crudRouter(opts: CrudOptions): Router {
 
   r.get('/:id', (req, res) => {
     const row = one(table, req.params.id);
-    if (!row || row.deleted_at || parentTrashed(row)) {
-      return res.status(404).json({ error: 'not found' });
-    }
+    if (!row || row.deleted_at) return res.status(404).json({ error: GONE });
     res.json(row);
   });
 
   r.post('/', (req, res) => {
     const db = getDb();
-    let body = pick((req.body ?? {}) as Body, writable);
-    if (transform) body = transform(body, { mode: 'create' });
-    if (validatesColor) checkColor(body);
-    applyJson(body, jsonColumns);
-    for (const key of required) {
-      if (body[key] === undefined || body[key] === null || body[key] === '') {
-        return res.status(400).json({ error: `${key} is required` });
+    const out = transaction(db, () => {
+      let body = pick((req.body ?? {}) as Body, writable);
+      if (transform) body = transform(body, { mode: 'create' });
+      if (validatesColor) checkColor(body);
+      applyJson(body, jsonColumns);
+      for (const key of required) {
+        if (body[key] === undefined || body[key] === null || body[key] === '') throw new HttpError(400, missing(key));
       }
-    }
-    const cols = Object.keys(body);
-    if (cols.length === 0) return res.status(400).json({ error: 'no fields to insert' });
-    // Stamp created_at/updated_at here rather than leaving them to the column DEFAULT: SQLite
-    // cannot alter a DEFAULT in place, so a database created before FIX-06 still carries
-    // `datetime('now')` (UTC) on every table and would keep writing UTC forever. Neither column
-    // is in `writable`, so this stays server-controlled the way derived fields must be.
-    const stamped = [...cols, 'created_at', 'updated_at'];
-    const values = [...cols.map(() => '?'), "datetime('now', 'localtime')", "datetime('now', 'localtime')"];
-    const sql = `INSERT INTO ${table} (${stamped.join(', ')}) VALUES (${values.join(', ')})`;
-    const info = db.prepare(sql).run(...cols.map((c) => coerce(body[c])));
-    res.status(201).json(one(table, info.lastInsertRowid));
+      const cols = Object.keys(body);
+      if (cols.length === 0) throw new HttpError(400, 'no fields to insert');
+      // Stamped here, not by the column DEFAULT: a database from before FIX-06 still carries a UTC
+      // `datetime('now')` DEFAULT that SQLite cannot alter in place.
+      const stamped = [...cols, 'created_at', 'updated_at'];
+      const values = [...cols.map(() => '?'), "datetime('now', 'localtime')", "datetime('now', 'localtime')"];
+      const sql = `INSERT INTO ${table} (${stamped.join(', ')}) VALUES (${values.join(', ')})`;
+      const numeric = numericColumnsOf(table);
+      const info = db.prepare(sql).run(...cols.map((c) => coerce(body[c], numeric.has(c))));
+      const row = one(table, info.lastInsertRowid)!;
+      const extra = afterWrite?.({ mode: 'create', row });
+      return { ...(extra ? one(table, info.lastInsertRowid) : row), ...extra };
+    })();
+    res.status(201).json(out);
   });
 
   r.patch('/:id', (req, res) => {
     const db = getDb();
-    const existing = one(table, req.params.id);
-    if (!existing || existing.deleted_at) return res.status(404).json({ error: 'not found' });
-    let body = pick((req.body ?? {}) as Body, writable);
-    if (transform) body = transform(body, { mode: 'update', existing });
-    if (validatesColor) checkColor(body);
-    applyJson(body, jsonColumns);
-    // A partial update may omit a required field, but must not blank one it does send
-    // (e.g. an empty task title). Only keys present in the payload are checked.
-    for (const key of required) {
-      if (key in body && (body[key] === undefined || body[key] === null || body[key] === '')) {
-        return res.status(400).json({ error: `${key} is required` });
+    const out = transaction(db, () => {
+      const existing = one(table, req.params.id);
+      if (!existing || existing.deleted_at) throw new HttpError(404, GONE);
+      let body = pick((req.body ?? {}) as Body, writable);
+      for (const key of createOnly) {
+        if (!(key in body)) continue;
+        if (String(body[key] ?? '') !== String(existing[key] ?? '')) throw new HttpError(400, createOnlyMessage);
+        delete body[key];
       }
-    }
-    const cols = Object.keys(body);
-    if (cols.length > 0) {
-      const setClause = cols.map((c) => `${c} = ?`).join(', ');
-      db.prepare(`UPDATE ${table} SET ${setClause}, updated_at = datetime('now', 'localtime') WHERE id = ?`).run(
-        ...cols.map((c) => coerce(body[c])),
-        req.params.id,
-      );
-    }
-    res.json(one(table, req.params.id));
+      if (transform) body = transform(body, { mode: 'update', existing });
+      if (validatesColor) checkColor(body);
+      applyJson(body, jsonColumns);
+      // A partial update may omit a required field, but must not blank one it does send.
+      for (const key of required) {
+        if (key in body && (body[key] === undefined || body[key] === null || body[key] === '')) {
+          throw new HttpError(400, missing(key));
+        }
+      }
+      const cols = Object.keys(body);
+      if (cols.length > 0) {
+        const setClause = cols.map((c) => `${c} = ?`).join(', ');
+        const numeric = numericColumnsOf(table);
+        db.prepare(`UPDATE ${table} SET ${setClause}, updated_at = datetime('now', 'localtime') WHERE id = ?`).run(
+          ...cols.map((c) => coerce(body[c], numeric.has(c))),
+          req.params.id,
+        );
+      }
+      const row = one(table, req.params.id)!;
+      const extra = afterWrite?.({ mode: 'update', row, before: existing });
+      return { ...(extra ? one(table, req.params.id) : row), ...extra };
+    })();
+    res.json(out);
   });
+
+  // A table with `del_batch` trashes through a batch of its own (SPEC §1), so the Papierkorb
+  // lists it and `/restore` brings back exactly what the delete took. `{deleted: false}` on a
+  // no-op is what `useUndoableDelete`'s `nothingDeleted()` reads.
+  const batched = (BATCHED_TABLES as readonly string[]).includes(table);
 
   r.delete('/:id', (req, res) => {
-    const info = getDb()
-      .prepare(
-        `UPDATE ${table} SET deleted_at = datetime('now', 'localtime'), updated_at = datetime('now', 'localtime') WHERE id = ? AND deleted_at IS NULL`,
-      )
-      .run(req.params.id);
-    res.json({ id: Number(req.params.id), deleted: info.changes > 0 });
+    const db = getDb();
+    const id = Number(req.params.id);
+    if (!batched) {
+      const info = db
+        .prepare(
+          `UPDATE ${table} SET deleted_at = datetime('now', 'localtime'), updated_at = datetime('now', 'localtime') WHERE id = ? AND deleted_at IS NULL`,
+        )
+        .run(id);
+      return res.json({ id, deleted: info.changes > 0 });
+    }
+    const out = transaction(db, () => {
+      const row = one(table, id);
+      if (!row || row.deleted_at) return { id, deleted: false, batch: null };
+      const batch = openBatch(db, table, id);
+      trashRows(db, batch, table as BatchedTable, [id]);
+      return { id, deleted: true, batch: batch.id };
+    })();
+    res.json(out);
   });
 
+  // 404 when the row is gone (hard-purged since): a 200 with a null body would read as success.
   r.post('/:id/restore', (req, res) => {
-    // changes === 0 means the id doesn't exist (e.g. hard-purged since deletion) — 404
-    // instead of a misleading 200 with a null body.
-    const info = getDb()
-      .prepare(`UPDATE ${table} SET deleted_at = NULL, updated_at = datetime('now', 'localtime') WHERE id = ?`)
-      .run(req.params.id);
-    if (info.changes === 0) return res.status(404).json({ error: 'not found' });
+    const db = getDb();
+    const row = one(table, req.params.id);
+    if (!row) return res.status(404).json({ error: GONE });
+    if (batched && row.del_batch != null) {
+      // The Papierkorb's restore: the whole batch the row went with, refusals and Bereich included.
+      restoreBatch(db, row.del_batch);
+    } else {
+      db.prepare(`UPDATE ${table} SET deleted_at = NULL, updated_at = datetime('now', 'localtime') WHERE id = ?`).run(req.params.id);
+    }
     res.json(one(table, req.params.id));
   });
 

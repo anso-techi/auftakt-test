@@ -2,15 +2,18 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ComponentType,
+  type ReactNode,
 } from 'react';
 import { api } from '../api/client';
 import type {
-  ColumnOverrides,
   CustomColumn,
+  ID,
   CustomColumnOption,
   Task,
   TaskSortRule,
@@ -34,8 +37,8 @@ import { Markdown } from './Markdown';
 import { caretPointIn, RichTextEditor, type CaretPoint } from './RichTextEditor';
 import { ColorSwatchPicker } from './ColorSwatchPicker';
 import { CHILD_BAND, TREE, TreeGutterCell, spineColorFor } from './TaskTreeGutter';
-import { MoveIcon, PlusIcon, TrashIcon } from './icons';
-import { MoveTaskDialog } from './MoveTaskDialog';
+import { MoreIcon, PlusIcon, TrashIcon } from './icons';
+import type { ItemMoveRequest } from './page/arrangeCtx';
 import { PillSelect } from './PillSelect';
 import { InlineInput } from './InlineInput';
 import { EmptyState, Btn, DragHandle, IconButton } from './ui';
@@ -43,14 +46,15 @@ import { Modal, onEnterKey } from './fields';
 import {
   useAllTasks,
   useCommitOnUnmount,
+  useCurrentSeasonId,
   useGuardedAction,
   useInvalidateAll,
-  useSaison,
   useTaskSortRules,
   useUndoableDelete,
   useUndoablePatch,
   resourceUndo,
 } from '../hooks';
+import { RowMoveButton } from './page/MovePickers';
 
 /** Shared modern inline-edit input style (soft border, focus ring). */
 const INLINE_INPUT =
@@ -95,11 +99,10 @@ const DONE_PILL = 'opacity-60 grayscale';
 const doneCell = (done: boolean, filled: boolean) =>
   !done ? '' : filled ? DONE_STRUCK : DONE_MUTED;
 
-export interface TaskTableParent {
-  artist_id?: number;
-  project_id?: number;
-  /** Season-wide todos: created with neither artist nor project, chipped with the season name. */
-  general?: boolean;
+/** Where the composer creates a task: a page, and the Bereich on it (NULL = the primary). */
+export interface TaskTarget {
+  page_id: ID;
+  bereich_key: string | null;
 }
 
 /** null = follow the configured automatic hierarchy; a rule = a temporary header-click override. */
@@ -120,6 +123,65 @@ interface TaskColumn {
   id: string;
   header: string;
   cell: ComponentType<TaskCellProps>;
+  fit: ColumnFit;
+}
+
+/**
+ * How a column takes width. `text` columns have no width of their own, so the table gives them
+ * what the others leave and they wrap; every other column is `w-px`, i.e. as wide as its content.
+ */
+type ColumnFit = 'text' | 'compact' | 'actions';
+
+const fitOf = (col: CustomColumn): ColumnFit =>
+  col.type === 'title' || col.type === 'comment' || col.type === 'text' ? 'text' : 'compact';
+
+const TH_FIT: Record<ColumnFit, string> = { text: 'px-3', compact: 'w-px px-3', actions: 'w-px px-1' };
+const TD_FIT: Record<ColumnFit, string> = {
+  text: 'px-3 py-2',
+  compact: 'px-3 py-2',
+  // `relative`: the anchor of the row's action toolbar (`ROW_ACTIONS`).
+  actions: 'group/actions relative px-1 py-2',
+};
+
+/**
+ * The row's actions as a toolbar unfolding leftwards from the ⋯ in the narrow last column. Not on
+ * row hover: there it would cover the last data column's first line wherever the pointer is.
+ * Shown only in states that also make it clickable: hover of that column (mouse only — Tailwind
+ * gates `group-hover` on `(hover: hover)`), `data-open` (`ActionsCell`), one of its popovers open,
+ * or keyboard focus inside — whatever `data-open` says, so a key never acts on a hidden button.
+ * `:focus-visible`, not `focus-within`: focus a mouse leaves on ⇄, the swatch or 🗑 held it open
+ * over the cell, and the next click on the cell's value hit 🗑.
+ */
+const ROW_ACTIONS =
+  'pointer-events-none absolute right-1 top-2 z-10 flex items-center gap-0.5 rounded-lg bg-white opacity-0 shadow-sm ring-1 ring-black/5 transition group-hover/actions:pointer-events-auto group-hover/actions:opacity-100 data-open:pointer-events-auto data-open:opacity-100 has-focus-visible:pointer-events-auto has-focus-visible:opacity-100 has-[[aria-expanded=true]]:pointer-events-auto has-[[aria-expanded=true]]:opacity-100';
+
+/**
+ * Which edges of the table's scroller hide columns. Sideways scrolling is the last resort (many
+ * custom columns), and an overlay scrollbar shows nothing at rest — so the hidden side gets a shadow.
+ */
+function useScrollEdges() {
+  const ref = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({ left: false, right: false });
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const read = () => {
+      const left = el.scrollLeft > 1;
+      const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
+      setEdges((e) => (e.left === left && e.right === right ? e : { left, right }));
+    };
+    read();
+    el.addEventListener('scroll', read, { passive: true });
+    // The scroller for its own width, its content for the table's.
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    if (el.firstElementChild) ro.observe(el.firstElementChild);
+    return () => {
+      el.removeEventListener('scroll', read);
+      ro.disconnect();
+    };
+  }, []);
+  return { ref, edges };
 }
 
 /**
@@ -153,7 +215,10 @@ interface TaskTableApi {
   toggleExpand: (id: number) => void;
   /** Expand the row and open its inline subtask composer. */
   startSubtask: (id: number) => void;
-  startMove: (task: Task) => void;
+  /** A marker after the title — the page chip of a row rolled up from another page. */
+  titleAside?: (task: Task) => ReactNode;
+  /** What a row's move button moves: the row, in the list it shows in here. */
+  moveRequest: (task: Task) => ItemMoveRequest;
 }
 
 const TaskTableCtx = createContext<TaskTableApi | null>(null);
@@ -276,23 +341,21 @@ function sortTasks(
 export function TaskTable({
   tasks,
   customColumns,
-  columnOverrides,
-  parent,
+  target,
+  titleAside,
 }: {
   tasks: Task[];
   /** The full, ordered set of columns (built-in + custom). Hidden ones are filtered out below. */
   customColumns: CustomColumn[];
-  /**
-   * This page's departures from the season default (WP-59). Absent on the Übersicht, which *is*
-   * the global scope and therefore has no page to depart from.
-   */
-  columnOverrides?: ColumnOverrides;
-  parent?: TaskTableParent;
+  /** Where „Neue Aufgabe" creates; absent = no composer. */
+  target?: TaskTarget;
+  titleAside?: (task: Task) => ReactNode;
 }) {
   const invalidate = useInvalidateAll();
   const del = useUndoableDelete();
   const undoablePatch = useUndoablePatch();
   const sortRules = useTaskSortRules();
+  const season = useCurrentSeasonId() ?? null;
   const [sort, setSort] = useState<SortState>(null);
   // Effective ordering: a header click (`sort`) is a temporary single-key override; otherwise
   // follow the configured automatic hierarchy from Settings (empty → leave server order).
@@ -307,24 +370,18 @@ export function TaskTable({
   // read `sort !== null` and refused every drop — with the header whose third click clears the
   // override (TTU-18) no longer rendered, leaving no way out but a navigation. So an override
   // whose column went away *is* no override, for the ordering and for dragging alike.
-  //
-  // „Visible" is per page since WP-59, so the overrides travel into both filters: the same rule
-  // orders one project's table and not the next one's, which is WP-32's rule staying exactly as
-  // it was while the question it asks becomes a per-page question.
-  const override = sort && sortRuleState(sort.id, customColumns, columnOverrides) === 'active' ? sort : null;
+  const override = sort && sortRuleState(sort.id, customColumns) === 'active' ? sort : null;
   const activeRules = useMemo(
-    () => (override ? [override] : activeSortRules(sortRules, customColumns, columnOverrides)),
-    [override, sortRules, customColumns, columnOverrides],
+    () => (override ? [override] : activeSortRules(sortRules, customColumns)),
+    [override, sortRules, customColumns],
   );
   // Subtask UI state: collapsed parents, the parent currently getting a new subtask,
   // and the parent awaiting a delete-with-children confirmation.
   const [collapsed, setCollapsed] = useState<Set<number>>(new Set());
   const [addingChildFor, setAddingChildFor] = useState<number | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<{ task: Task; children: Task[] } | null>(null);
-  // The task whose move dialog is open. Depth-0 only — subtasks travel with their parent.
-  const [moveTask, setMoveTask] = useState<Task | null>(null);
 
-  // Live + archived, shared with MoveTaskDialog — the only list that shows the whole subtree.
+  // Live + archived — the only list that shows the whole subtree.
   const { tasks: allTasks, loaded: treeLoaded } = useAllTasks();
 
   const doneValue = useMemo(() => doneValueOf(customColumns), [customColumns]);
@@ -442,13 +499,32 @@ export function TaskTable({
   );
   const drag = useDragReorder<number>({
     mode: 'armed',
-    // `sort_order` may only ever be renumbered against an ordering the user actually configured.
-    // A header click is a temporary *view*: dragging under it renumbered every top-level task to
-    // match the peeked-at order, so clicking „Titel" to eyeball the list alphabetically and then
-    // nudging one row permanently replaced a hand-curated order with the alphabetical one — no
-    // undo entry, unrecoverable (TTU-04). The third header click (TTU-18) is the way back.
-    enabled: override === null,
+    // Under a header-click sort a row may still be carried away (no order involved) — only the
+    // in-table reorder is off, in `canDrop` (TTU-04). Without a target there is nowhere to carry it.
+    enabled: override === null || !!target,
+    // The same grab also carries the row onto another Bereich or page (`components/page/dropTargets.ts`).
+    payload: target
+      ? (id) => {
+          const t = byId.get(id);
+          if (!t) return null;
+          return {
+            v: 1,
+            what: { kind: 'task', id },
+            season,
+            page_id: t.page_id,
+            bereich_key: t.page_id === target.page_id ? target.bereich_key : t.bereich_key,
+            sub: t.parent_id !== null,
+            label: t.title,
+          };
+        }
+      : undefined,
     canDrop: (fromId, toId) => {
+      // `sort_order` may only ever be renumbered against an ordering the user actually configured.
+      // A header click is a temporary *view*: dragging under it renumbered every top-level task to
+      // match the peeked-at order, so clicking „Titel" to eyeball the list alphabetically and then
+      // nudging one row permanently replaced a hand-curated order with the alphabetical one — no
+      // undo entry, unrecoverable (TTU-04). The third header click (TTU-18) is the way back.
+      if (override) return false;
       const from = byId.get(fromId);
       const to = byId.get(toId);
       if (!from || !to) return false;
@@ -457,12 +533,14 @@ export function TaskTable({
       // counts it as one, but no drop target ever highlighted, so it snapped back at opacity-40
       // and stayed stuck wherever sort_order had left it, with no explanation (TTU-14).
       if (effectiveParent(from) !== effectiveParent(to)) return false;
+      if (from.page_id !== to.page_id) return false;
       return compareByRules(from, to, rankRules, getSortValue, doneValue) === 0;
     },
     onReorder: async (fromId, toId) => {
       const from = byId.get(fromId);
       if (!from) return;
-      const siblings = siblingsOf(from);
+      // A roll-up shows several pages' tasks; the renumber stays within the dragged one's page.
+      const siblings = siblingsOf(from).filter((t) => t.page_id === from.page_id);
       const next = arrayMoveTo(
         siblings,
         siblings.findIndex((t) => t.id === fromId),
@@ -496,8 +574,7 @@ export function TaskTable({
    * soft-deleted. When *every* child was archived it was worse — `kids.length === 0`, so the
    * parent went with no dialog at all and the user was never told subtasks existed (TTU-05).
    *
-   * The scope-all list is the same query MoveTaskDialog uses, so opening either dialog warms it
-   * for the other. Until it lands, the live map is the fallback: it can undercount, but the
+   * Until the scope-all list lands, the live map is the fallback: it can undercount, but the
    * server recomputes the closure for the actual delete, so it can never half-delete.
    */
   const requestDelete = useCallback(
@@ -514,10 +591,7 @@ export function TaskTable({
     [allTasks, treeLoaded, childrenByParent, del],
   );
 
-  const visibleCols = useMemo(
-    () => visibleColumns(customColumns, columnOverrides),
-    [customColumns, columnOverrides],
-  );
+  const visibleCols = useMemo(() => visibleColumns(customColumns), [customColumns]);
 
   const colById = useMemo(
     () => new Map(visibleCols.map((c) => [colId(c), c])),
@@ -544,11 +618,13 @@ export function TaskTable({
         id: colId(col),
         header: col.icon ? `${col.icon} ${col.name}` : col.name,
         cell: DataCell,
+        fit: fitOf(col),
       });
     }
-    cols.push({ id: 'actions', header: '', cell: ActionsCell });
+    cols.push({ id: 'actions', header: '', cell: ActionsCell, fit: 'actions' });
     return cols;
   }, [visibleCols]);
+  const scroll = useScrollEdges();
 
   const cellApi: TaskTableApi = {
     colById,
@@ -561,7 +637,14 @@ export function TaskTable({
     requestDelete,
     toggleExpand,
     startSubtask,
-    startMove: setMoveTask,
+    titleAside,
+    moveRequest: (t) => ({
+      what: { kind: 'task', id: t.id },
+      page_id: t.page_id,
+      bereich_key: target && t.page_id === target.page_id ? target.bereich_key : t.bereich_key,
+      label: t.title,
+      sub: t.parent_id !== null,
+    }),
   };
 
   // The rendered rows: the sorted tree flattened depth-first, minus whatever is folded away.
@@ -611,7 +694,9 @@ export function TaskTable({
 
   return (
     <TaskTableCtx.Provider value={cellApi}>
-    <div className="overflow-x-auto rounded-2xl bg-white shadow-sm ring-1 ring-black/5">
+    {/* No card of its own: the Bereich around it is the card. */}
+    <div className="relative">
+    <div ref={scroll.ref} className="overflow-x-auto">
       {/* `min-w-min` = min-width: min-content, which is the table's own minimum — so the add row
           above it stretches to the width the table actually took instead of stopping at the
           container's edge, and scrolling right no longer leaves „Neue Aufgabe" and its bottom
@@ -620,9 +705,9 @@ export function TaskTable({
           has to. On a display with room, min-content is under the container and nothing changes. */}
       <div className="min-w-min">
         {/* Add row at the top so new tasks don't require scrolling past the done items. */}
-        {parent && (
+        {target && (
           <AddTaskRow
-            parent={parent}
+            target={target}
             defaultStatus={defaultStatus}
             defaultPriority={defaultPriority}
             onAdded={invalidate}
@@ -633,12 +718,12 @@ export function TaskTable({
             <tr className="border-b border-neutral-100 text-left text-xs uppercase tracking-wide text-neutral-400">
               {/* Gutter header. Rendered outside the map so it carries no sort handler. */}
               <th className="p-0" style={{ width: TREE.width, minWidth: TREE.width }} aria-hidden />
-              {columns.map(({ id, header }) => {
+              {columns.map(({ id, header, fit }) => {
                 const active = sort?.id === id;
                 return (
                   <th
                     key={id}
-                    className={`px-3 py-2 font-semibold ${sortableIds.has(id) ? 'cursor-pointer select-none hover:text-neutral-600' : ''}`}
+                    className={`${TH_FIT[fit]} py-2 font-semibold ${sortableIds.has(id) ? 'cursor-pointer select-none hover:text-neutral-600' : ''}`}
                     title={sortableIds.has(id) ? 'Sortieren: aufsteigend → absteigend → Standard' : undefined}
                     onClick={() => toggleSort(id)}
                   >
@@ -719,18 +804,23 @@ export function TaskTable({
                           // longer orders anything, so a handle explaining itself with „Spalten-
                           // sortierung aktiv" would point at a header that is not on screen to
                           // click a third time.
-                          override ? (
+                          override && !target ? (
                             <DragHandle
                               disabled
                               title="Spaltensortierung aktiv — zum Verschieben die Sortierung zurücksetzen (Spaltenkopf erneut klicken)"
+                            />
+                          ) : override ? (
+                            <DragHandle
+                              title="Ziehen: in einen anderen Bereich oder auf eine Seite — umsortieren erst ohne Spaltensortierung (Spaltenkopf erneut klicken)"
+                              {...drag.handleProps(row.original.id)}
                             />
                           ) : (
                             <DragHandle {...drag.handleProps(row.original.id)} />
                           )
                         }
                       />
-                      {columns.map(({ id, cell: Cell }) => (
-                        <td key={id} className="px-3 py-2">
+                      {columns.map(({ id, cell: Cell, fit }) => (
+                        <td key={id} className={TD_FIT[fit]}>
                           <Cell row={row} columnId={id} />
                         </td>
                       ))}
@@ -757,7 +847,6 @@ export function TaskTable({
 
       {tasks.length === 0 && <div className="p-3"><EmptyState>Keine Aufgaben.</EmptyState></div>}
 
-      {moveTask && <MoveTaskDialog task={moveTask} onClose={() => setMoveTask(null)} />}
 
       {confirmDelete && (
         <Modal
@@ -814,6 +903,21 @@ export function TaskTable({
           </p>
         </Modal>
       )}
+    </div>
+    {scroll.edges.left && (
+      <div
+        data-scroll-cue="left"
+        aria-hidden
+        className="pointer-events-none absolute inset-y-0 left-0 w-8 bg-linear-to-r from-black/20 to-transparent"
+      />
+    )}
+    {scroll.edges.right && (
+      <div
+        data-scroll-cue="right"
+        aria-hidden
+        className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-linear-to-l from-black/20 to-transparent"
+      />
+    )}
     </div>
     </TaskTableCtx.Provider>
   );
@@ -883,43 +987,97 @@ function DataCell({ row, columnId }: TaskCellProps) {
   );
 }
 
-/** Trailing row actions: add subtask, move, colour, delete. */
+/**
+ * Trailing row actions: add subtask, move, colour, delete — a ⋯ at rest, the toolbar on demand
+ * (`ROW_ACTIONS`; docs/DECISIONS.md „The task table fits its Bereich").
+ * The ⋯ is a button, so touch and keyboard can open the toolbar without hover. Open: a click on ⋯,
+ * or keyboard focus (`:focus-visible`) entering the actions from outside. Closed: ⋯ again, a
+ * pointerdown outside the cell, Escape (focus back to ⋯), an action, or focus leaving the cell.
+ */
 function ActionsCell({ row }: TaskCellProps) {
   const api = useTaskTableApi();
   const task = row.original;
+  const [open, setOpen] = useState(false);
+  const cellRef = useRef<HTMLDivElement>(null);
+  const moreRef = useRef<HTMLButtonElement>(null);
+  const inCell = (n: EventTarget | null) => n instanceof Node && !!cellRef.current?.contains(n);
+  useEffect(() => {
+    if (!open) return;
+    // Capture: a popover's backdrop or a row's own handler must not swallow it first.
+    const onDown = (e: PointerEvent) => {
+      if (!inCell(e.target)) setOpen(false);
+    };
+    document.addEventListener('pointerdown', onDown, true);
+    return () => document.removeEventListener('pointerdown', onDown, true);
+  }, [open]);
+  const run = (action: () => void) => () => {
+    setOpen(false);
+    action();
+  };
   return (
-    <div className="flex items-center justify-end gap-0.5">
-      {/* Subtasks are one level deep, so only a task that is not itself a subtask can get one.
-          The test is `parent_id`, not `row.depth === 0`: depth is a *render position*, and
-          `topLevel` promotes orphans — subtasks whose parent is soft-deleted or archived — to
-          depth 0, so the depth test offered this button on exactly the rows that must not become
-          parents. Restore the parent from „Archiv" afterwards and the list holds a three-level
-          tree the table was never built to render (TTU-15).
-          Kept persistently visible (like the trash icon) so the feature is discoverable. */}
-      {task.parent_id == null && (
-        <IconButton
-          size="sm"
-          title="Unteraufgabe hinzufügen"
-          aria-label="Unteraufgabe hinzufügen"
-          onClick={() => api.startSubtask(task.id)}
-        >
-          <PlusIcon className="h-4 w-4" />
+    <div
+      ref={cellRef}
+      // Native containment, not React's tree: focus coming back from a portalled popover counts
+      // as entering, so a keyboard close of the swatch grid leaves the toolbar open and clickable.
+      onFocus={(e) => {
+        if (inCell(e.relatedTarget) || !e.target.closest('[data-row-actions]')) return;
+        if (e.target.matches(':focus-visible')) setOpen(true);
+      }}
+      onBlur={(e) => {
+        if (!inCell(e.relatedTarget) && inCell(e.target)) setOpen(false);
+      }}
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape' || !open) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(false);
+        moreRef.current?.focus();
+      }}
+    >
+      <div data-row-actions data-open={open || undefined} className={ROW_ACTIONS}>
+        {/* Subtasks are one level deep, so only a task that is not itself a subtask can get one.
+            The test is `parent_id`, not `row.depth === 0`: depth is a *render position*, and
+            `topLevel` promotes orphans — subtasks whose parent is soft-deleted or archived — to
+            depth 0, so the depth test offered this button on exactly the rows that must not become
+            parents. Restore the parent from „Archiv" afterwards and the list holds a three-level
+            tree the table was never built to render (TTU-15). */}
+        {task.parent_id == null && (
+          <IconButton
+            size="sm"
+            title="Unteraufgabe hinzufügen"
+            aria-label="Unteraufgabe hinzufügen"
+            onClick={run(() => api.startSubtask(task.id))}
+          >
+            <PlusIcon className="h-4 w-4" />
+          </IconButton>
+        )}
+        <RowMoveButton dense req={api.moveRequest(task)} />
+        <ColorSwatchPicker
+          value={task.color}
+          onChange={(color) => {
+            setOpen(false);
+            api.commit(task, { color }, 'Farbänderung');
+          }}
+        />
+        <IconButton variant="danger" size="sm" title="Löschen" onClick={run(() => api.requestDelete(task))}>
+          <TrashIcon className="h-4 w-4" />
         </IconButton>
-      )}
-      {/* Depth, not `parent_id`: subtasks travel with their parent, but an orphan renders at
-          depth 0 and moving it is how the user repairs it (TTU-30). */}
-      {row.depth === 0 && (
-        <IconButton size="sm" title="Verschieben" onClick={() => api.startMove(task)}>
-          <MoveIcon className="h-4 w-4" />
-        </IconButton>
-      )}
-      <ColorSwatchPicker
-        value={task.color}
-        onChange={(color) => api.commit(task, { color }, 'Farbänderung')}
-      />
-      <IconButton variant="danger" size="sm" title="Löschen" onClick={() => api.requestDelete(task)}>
-        <TrashIcon className="h-4 w-4" />
-      </IconButton>
+        {/* Room for the ⋯ below, which sits over the toolbar's right end. */}
+        <span aria-hidden className="h-7 w-6 shrink-0" />
+      </div>
+      <button
+        ref={moreRef}
+        type="button"
+        aria-label="Aktionen"
+        title="Aktionen"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        className={`relative z-20 flex h-7 w-6 items-center justify-center rounded-lg text-neutral-400 transition-opacity hover:text-neutral-700 group-hover:opacity-100 ${
+          open ? 'opacity-100' : 'opacity-40'
+        }`}
+      >
+        <MoreIcon className="h-4 w-4" />
+      </button>
     </div>
   );
 }
@@ -1018,6 +1176,7 @@ function TitleCell({
   onCommit: (v: string) => void | Promise<void>;
 }) {
   const [editing, setEditing] = useState(false);
+  const aside = useTaskTableApi().titleAside?.(task);
   if (editing) {
     // `empty: 'ignore'` — a task may not lose its title, which is what this cell hand-rolled
     // before it shared the input (WP-43): same trim-and-commit-if-changed, plus the Escape
@@ -1028,19 +1187,26 @@ function TitleCell({
         onCommit={onCommit}
         onDone={() => setEditing(false)}
         errorMessage="Der Titel konnte nicht gespeichert werden."
-        className={`w-full min-w-48 ${INLINE_INPUT}`}
+        className={`w-full min-w-36 ${INLINE_INPUT}`}
       />
     );
   }
-  return (
+  const title = (
     <button
-      className={`min-w-48 max-w-md text-left ${
+      className={`min-w-36 max-w-md text-left ${
         done ? DONE_STRUCK : isChild ? 'text-neutral-600' : 'font-medium text-neutral-800'
       }`}
       onClick={() => setEditing(true)}
     >
       {task.title}
     </button>
+  );
+  if (!aside) return title;
+  return (
+    <span className="inline-flex items-start gap-2">
+      {title}
+      {aside}
+    </span>
   );
 }
 
@@ -1126,7 +1292,7 @@ function CommentCell({
         // `max-w-md` and the padding are the reading view's, not decoration: the caret is resolved
         // from the click after this mounts, so a different width would wrap the text elsewhere and
         // a different padding would move it (WP-56).
-        className={`min-h-24 w-full max-w-md min-w-64 ${INLINE_INPUT}`}
+        className={`min-h-24 w-full max-w-md min-w-48 ${INLINE_INPUT}`}
         onBlur={() => {
           setEditing(false);
           if (next() !== (task.comment ?? null)) onCommit(next());
@@ -1155,7 +1321,7 @@ function CommentCell({
   }
   const long = task.comment.length > 140;
   return (
-    <div className="max-w-md min-w-64">
+    <div className="max-w-md min-w-48">
       {/* The strike goes on the wrapper, not on the rendered nodes: text-decoration *does*
           propagate into in-flow block descendants, which is what Markdown produces (p, li,
           blockquote), so one class covers a whole comment however it is formatted. The grey
@@ -1163,14 +1329,13 @@ function CommentCell({
           past the one rule that would break it. */}
       <div
         ref={boxRef}
-        // Same box as the editor above — see the note on its className. The clamp grows with the
-        // padding it now has (12 → 14, i.e. 48 → 56 px) so the preview still shows two lines.
-        className={`cursor-text rounded-lg border border-transparent px-2 py-1 text-sm ${done ? DONE_STRUCK : 'text-neutral-600'} ${
-          !expanded && long ? 'max-h-14 overflow-hidden' : ''
-        }`}
+        data-comment-box
+        // Same box as the editor above — see the note on its className.
+        className={`cursor-text rounded-lg border border-transparent px-2 py-1 text-sm ${done ? DONE_STRUCK : 'text-neutral-600'}`}
         onDoubleClick={(e) => edit(caretPointIn(boxRef.current, e))}
       >
-        <Markdown className={done ? 'prose-md--done' : ''}>{task.comment}</Markdown>
+        {/* Collapsed by whole lines, not by a height: see `.prose-md--clamp`. */}
+        <Markdown className={`${done ? 'prose-md--done' : ''} ${!expanded && long ? 'prose-md--clamp' : ''}`}>{task.comment}</Markdown>
       </div>
       <div className="mt-0.5 flex gap-2 text-[11px] text-neutral-400">
         {long && (
@@ -1228,6 +1393,9 @@ function CustomCell({
   return <EditableTextCell value={raw} done={done} onCommit={(v) => onCommit(v)} />;
 }
 
+/** A custom text cell's box, at rest and as the sizer under its editor. */
+const TEXT_CELL = 'inline-block min-w-24 text-left text-sm';
+
 function EditableTextCell({
   value,
   done,
@@ -1240,21 +1408,29 @@ function EditableTextCell({
   const [editing, setEditing] = useState(false);
   if (editing) {
     return (
-      // `empty: 'raw'` — clearing a custom text column stores the empty value, it is not a no-op.
-      <InlineInput
-        empty="raw"
-        value={value}
-        onCommit={onCommit}
-        onDone={() => setEditing(false)}
-        errorMessage="Die Änderung konnte nicht gespeichert werden."
-        className={`w-40 ${INLINE_INPUT}`}
-      />
+      // The rest view's text stays as an invisible sizer under the input, so the column keeps its
+      // width: an input's own intrinsic width (20 characters) widened it on the click that opened it.
+      <div className="relative">
+        <span aria-hidden className={`invisible ${TEXT_CELL}`}>
+          {value || '—'}
+        </span>
+        {/* `empty: 'raw'` — clearing a custom text column stores the empty value, it is not a no-op. */}
+        <InlineInput
+          empty="raw"
+          value={value}
+          onCommit={onCommit}
+          onDone={() => setEditing(false)}
+          errorMessage="Die Änderung konnte nicht gespeichert werden."
+          // Up by its border and padding, so its text sits on the rest view's first line.
+          className={`absolute inset-x-0 -top-[5px] w-full ${INLINE_INPUT}`}
+        />
+      </div>
     );
   }
   return (
     <button
       // `doneCell` is empty on an open row, which is where the cell's own colour belongs.
-      className={`min-w-20 text-left text-sm ${
+      className={`${TEXT_CELL} ${
         doneCell(done, !!value) || 'text-neutral-700 hover:text-neutral-900'
       }`}
       onClick={() => setEditing(true)}
@@ -1300,23 +1476,22 @@ function EditableDateCell({
 }
 
 function AddTaskRow({
-  parent,
+  target,
   defaultStatus,
   defaultPriority,
   onAdded,
 }: {
-  parent: TaskTableParent;
+  target: TaskTarget;
   defaultStatus: string;
   defaultPriority: string;
   onAdded: () => Promise<void>;
 }) {
-  const saison = useSaison();
   const { title, setTitle, submit } = useTaskComposer(
     (title) =>
       api.tasks.create({
         title,
-        artist_id: parent.artist_id ?? null,
-        project_id: parent.project_id ?? null,
+        page_id: target.page_id,
+        bereich_key: target.bereich_key,
         priority: defaultPriority,
         status: defaultStatus,
       }),
@@ -1329,16 +1504,12 @@ function AddTaskRow({
     <div className="flex items-center gap-2 border-b border-neutral-100 px-3 py-2">
       <PlusIcon className="h-4 w-4 shrink-0 text-neutral-300" />
       {/* No `autoFocus`, deliberately (WP-43): this row is permanently visible, so focusing it on
-          mount would take the caret on every artist and project page the user opened to read —
+          mount would take the caret on every page the user opened to read —
           and scroll it into view besides. Escape therefore clears the draft rather than closing
           anything; there is nothing here to close. */}
       <input
         className="flex-1 bg-transparent px-1 py-1 text-sm outline-none placeholder:text-neutral-300"
-        placeholder={
-          parent.general
-            ? `Neue allgemeine Aufgabe${saison ? ` (${saison})` : ''} … (Enter)`
-            : 'Neue Aufgabe … (Enter)'
-        }
+        placeholder="Neue Aufgabe … (Enter)"
         value={title}
         onChange={(e) => setTitle(e.target.value)}
         onKeyDown={(e) => {
@@ -1405,14 +1576,13 @@ function SubtaskAddRow({
   onAdded: () => Promise<void>;
   onClose: () => void;
 }) {
-  // A subtask inherits its parent's project/artist so it lands in the same list.
+  // The server puts a subtask on its parent's page and Bereich; `page_id` only satisfies `required`.
   const { title, setTitle, submit } = useTaskComposer(
     (title) =>
       api.tasks.create({
         title,
         parent_id: parentTask.id,
-        artist_id: parentTask.artist_id ?? null,
-        project_id: parentTask.project_id ?? null,
+        page_id: parentTask.page_id,
         priority: defaultPriority,
         status: defaultStatus,
       }),

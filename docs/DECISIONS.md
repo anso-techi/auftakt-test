@@ -310,6 +310,8 @@ longest of them. Not changed here: the export is a data handover rather than a r
 teaching it to strip Markdown is a decision about every column that carries prose — starting with
 what „strip" should mean for a link.
 
+> 2026-12-08: removed with the Ein-Pager and the Excel export — see „The Ein-Pager and the Excel export are removed (2026-12-08)".
+
 **The palette is not `ColorSwatchPicker`'s.** Those sixteen colour a *dot* beside a list entry,
 where lightness is decoration; as text on white its yellow reads at 1.9:1 and cannot be read at
 all. Eight darker tones instead, every one ≥ 4.5:1 against white, pinned by `textColor.test.ts` —
@@ -436,6 +438,8 @@ sheets that span pages — an artist export covers that artist's projects, each 
 its own, so a built-in dropped by the artist page's map would take the column away from rows whose
 project shows it. „This project has these columns" lives in the custom block, and that is the half
 that moves. The rule is asserted in `check:api` by reading the workbook back, in both directions.
+
+> 2026-12-08: removed with the Ein-Pager and the Excel export — see „The Ein-Pager and the Excel export are removed (2026-12-08)".
 
 **A season copy carries the override for free, with one benign exposure.** `task_columns` rides
 `COPY_COLS` with its entity. Its keys are `colId`s, so built-ins survive the copy's match-by-`key`
@@ -968,6 +972,8 @@ quick to assess.
 
 ## uuid GHSA-w5hq-g745-h8pq — unreachable, and not upgradable (2026-08-11)
 
+> 2026-12-08: resolved by removal — `exceljs`, and with it `uuid@8.3.2`, left `server/` with the Excel export; see „The Ein-Pager and the Excel export are removed (2026-12-08)".
+
 `npm audit` reports a **moderate** on `uuid` in `server/`, and it will keep reporting it. The
 alert (Dependabot #65, CVE-2026-41907) is a missing buffer bounds check in `uuid`'s `v3`, `v5` and
 `v6` generators when the optional `buf` argument is supplied.
@@ -1201,6 +1207,8 @@ ordinal interleaves them and prints a task due tomorrow below one due in six mon
 `TASK_ORDER_DUE` — the pre-WP-32 ordering minus priority, which is a hidden column and stays out
 under the same rule as everywhere else.
 
+> 2026-12-08: the .xlsx export and the print sheets are removed; the Archiv is the one `order=due` reader left — see „The Ein-Pager and the Excel export are removed (2026-12-08)".
+
 **A new and an upgraded season do diverge**, and that is the accepted cost of not migrating: show
 the Fällig column in both and the old season's dormant `due` rule wakes up while the new one has no
 such rule to wake. Both states are visible and editable in Einstellungen, which is the property that
@@ -1271,8 +1279,10 @@ that is 3.6 + 432.9 + 167 ms — about 600 ms, a fifth of the envelope, with no 
 is the right trade, because those frames are structurally expensive and judging them aborts
 healthy runs, but it should not be described as „one extra frame".
 
-**Every boot now files a report, because the first field stutter was unfalsifiable.** The first
-launch after a local install visibly hitched once — and left nothing to read: `data-boot` and
+**Every boot now files a report, because the first field stutter was unfalsifiable.** (A possible
+cause, and why no cleared-cache launch ever reproduced it: „The first start under a new Chromium
+compiles the GPU's shaders mid-gesture", 2026-12-08.) The first launch after a local install
+visibly hitched once — and left nothing to read: `data-boot` and
 `data-abort` die with the overlay node, so there was no way to tell whether the watchdog had
 aborted, whether the gesture had played at all, or which frame was late. The overlay now folds
 what the watchdog measured into a small JSON report in its single exit path — outcome, the door
@@ -1842,6 +1852,8 @@ Deliberately **not** converted, beyond the beside-a-word rule:
 - **`⠿`, the drag handle.** It is `aria-hidden` and Braille-derived, which is why it reads as
   texture rather than as a symbol — and every reorderable list in the app is trained on that exact
   shape (WP-35).
+
+> 2026-12-08: „🖨 Ein-Pager (PDF)", „⬇ Excel" and the print sheets' `☐` are gone — see „The Ein-Pager and the Excel export are removed (2026-12-08)".
 
 The font chain is the other half. `--font-sans` named six text faces and no emoji face, so the
 emoji that remain — and every emoji a user picks or types — were drawn by the browser's
@@ -2733,9 +2745,10 @@ destination or the payload. Neither is available:
   `nextSeasonId` counter — never a label, so there is no traversal through the data either.
 - **The payload is a serialisation, not a stream.** `JSON.stringify` of a typed `Registry`. The
   four flows CodeQL traced carry a string into a named field of that object: the announcement
-  version (`routes/announcements.ts:72`), the backup folder (`routes/backup.ts:259`), the landing
-  notes (`routes/landing.ts:33`) and a season term (`routes/seasons.ts:91`). Writing exactly those
-  values into the registry is what the endpoints are *for*.
+  version (`POST /announcements/seen`, `routes/announcements.ts`), the backup folder
+  (`POST /backup/dir`, `routes/backup.ts`), the landing notes (`PATCH /landing`,
+  `routes/landing.ts`) and a season term (`PATCH /seasons/terms`, `routes/seasons.ts`). Writing
+  exactly those values into the registry is what the endpoints are *for*.
 - **Two guards sit in front of it anyway.** `server/src/index.ts` binds `127.0.0.1` and the X-01
   middleware 403s any off-loopback `Host` or off-allowlist `Origin`; `express.json({limit:'4mb'})`
   bounds the body. The one flow that carries something genuinely privileged — a host path, in
@@ -2918,6 +2931,67 @@ another's internals would make this one fail for reasons that have nothing to do
 
 ---
 
+## The first start under a new Chromium compiles the GPU's shaders mid-gesture, and is accepted (2026-12-08)
+
+The first start after updating 0.12.0 → 0.13.0 on Andre's Mac aborted (`cross / abort:hitch`,
+exempt head frames of 754 and 1050 ms, then a judged 74.9 ms), the second played with a 191.7 ms
+tail hitch, the third was clean. Three one-time things coincided on that start — the v1→v2
+conversion, the „Was ist neu" card, cold caches — and the cause is none of the app's own.
+
+**It is macOS's Metal shader cache.** The GPU process compiles a pipeline the first time
+something is drawn with it, and macOS caches the result per helper bundle id in
+`$(getconf DARWIN_USER_CACHE_DIR)com.auftakt.app.helper/` — outside userData. A new Chromium
+brings new shaders, so that cache is cold on its first start; this update also moved the GPU
+process from `Auftakt Helper (GPU).app` to `Auftakt Helper.app` (Electron 43 → 45), so the cache
+was not stale but empty. The gesture is the first thing that draws: its compiles land in its own
+head frames while the clocks run on, more land mid-swing, and the watchdog aborts — correctly —
+into the freeze-and-fade.
+
+The rates — packaged 0.13.0, a fresh `--user-data-dir` per launch, variants interleaved, Andre's
+0.12.0 data as the fixture:
+
+| launch | Metal cache warm | Metal cache emptied first |
+|---|---|---|
+| conversion + card + stale 0.12.0 Chromium caches | 4/4 `play/done` | 3/3 `abort:hitch` |
+| card only | 4/4 `play/done` | 3/3 `abort:hitch` |
+| conversion only | 4/4 `play/done` (one 200 ms tail) | — |
+| stale Chromium caches only | 4/4 `play/done` | 3/3 `abort:hitch` |
+| none of them | 4/4 `play/done` | 5/5 `abort:hitch` |
+
+Emptied, the head stalled 0.6–1.75 s on every launch while `MTLCompilerService` burned ~2.3 s
+of CPU; on the launch after, ~0.1 s. The conversion runs inside `startServer`, before the window
+loads anything, and costs ~30–50 ms of cream. Chromium's own caches in userData
+(`GraphiteDawnCache`, `GPUPersistentCache`) decide nothing here: stale ones played clean, warm
+ones aborted beside an emptied Metal cache.
+
+**Skipping the gesture on a predicted-cold start was measured not to help.** Metal compiles only
+what is drawn. A cold start that drew the app but not the gesture (reduced motion) left the
+gesture's shaders cold: the next start aborted 3/3 and the one after hitched in its tail 3/3. A
+skip moves the stutter one start later.
+
+**The coldest launch PR #35 could produce was never cold.** The first field hitch was closed
+without a mitigation on 2026-08-11 because that launch played smoothly — but
+`scripts/clear-boot-caches.mjs` only ever cleared userData. It now knows Electron 45's renamed
+caches and empties the Metal cache behind `--os-metal`; the recipe is in `docs/VERIFYING.md`.
+
+**The decision: accept it.** Once per Chromium change — every Electron major, and presumably a
+Mac's first install — start 1 falls back to the designed freeze-and-fade and start 2 may hitch,
+in its tail or with a later abort; from start 3 the gesture plays. Who sees it depends on the
+Chromium a customer comes from: 0.12.2 already shipped Electron 45.5 (Chrome 156.0.8078.109),
+0.13.0 ships 45.6.1 (…129), and whether a patch step keeps the cache warm is not measured.
+
+**Parked: warming the shaders behind the cream.** On a predicted-cold start (main compares
+`process.versions.chrome` with a marker in userData), skip the gesture and draw it imperceptibly
+during the static hold — visibly to the compositor, since occluded content is never rastered —
+so the compiles land where nothing moves, then cross-fade. The only shape that could make starts
+1 and 2 clean. Its costs: ~1.5–2.5 s more cream on that start, a tax on a slow start against
+this line's own rule; it reopens WP-61's declined raster pre-warm in a cold-only form; and it is
+unproven that a near-invisible draw compiles the same pipelines — opacity changes the blend
+state, and the reveal's composite needs warming too. A measurement round on a packaged build
+comes before any design call.
+
+---
+
 ## No linter — the standing half of the original decision, with its two gaps named (recorded 2026-08-24, #135)
 
 `CONTRIBUTING.md` has said „There is no linter. That is a decision, not an oversight — see
@@ -3075,6 +3149,8 @@ proof.
   `new ExcelJS.Workbook().nonsense()` stops being an error. The types are worth more than the flag.
   It did earn its keep on the way past, finding a `const server` in `check-backup` that nothing had
   read since the process group moved into `lib/`.
+
+  > 2026-12-08: the ExcelJS `require` and its `paths` entry left with the Excel export, and the quirk with them; `tsconfig.scripts.json` carries the re-measured count — see „The Ein-Pager and the Excel export are removed (2026-12-08)".
 
   The split bought some of the same value for free in any case: the fifteen scenario files are now
   checked against a declared `Fixtures` type, where a mistyped key used to be an `undefined` twenty
@@ -3327,6 +3403,8 @@ directory to fix casing anywhere; a wrongly-cased surface gets its own label, ne
 
 ## Der Ein-Pager wird gespeichert, nicht gedruckt (2026-08-26, WP-71)
 
+> 2026-12-08: removed with the Ein-Pager and the Excel export — see „The Ein-Pager and the Excel export are removed (2026-12-08)".
+
 Decided by Andre after the 2026-08-25 customer visit: the print sheet's one button is
 **„Als PDF speichern"**, backed by `webContents.printToPDF()` plus the native save dialog
 (`savePdf` on the bridge), and **no button in Auftakt calls `window.print()` under Electron any
@@ -3552,6 +3630,28 @@ restore-point databases in the audit produced no sidecar artifacts while reading
 app-produced backup never has one, so a file that does is a hand-copied live database with rows the
 import would silently drop.
 
+## SQLite is Node's built-in `node:sqlite`, not better-sqlite3 (2026-12-06)
+
+better-sqlite3 was the app's only native module, and the packaging carried a lot for it: an ABI
+rebuild, a prebuild filter and `asarUnpack` in electron-builder.yml, a Python pin in CI, and the
+implicit node-gyp compiles that the tar 8 override broke (#259). Node 24 — and so Electron 45 —
+ships SQLite as `node:sqlite`, so the server uses that: no `.node` in the package, nothing to
+rebuild or unpack, one dependency fewer in two lockfiles.
+
+`server/src/lib/sqlite.ts` adds back only what better-sqlite3 gave on top of the raw API: a 5 s busy
+timeout (node:sqlite's is 0), `pragma()`, `transaction()` with better-sqlite3's nesting and rollback
+semantics, and `constraintCode()` for the 400 mapping. `coerce()` in `crud.ts` refuses an object or
+array value, because node:sqlite reads one in first position as a named-parameter map and silently
+shifts every later value. Snapshots stay `VACUUM INTO` (above), not node:sqlite's async `backup()`.
+
+**WAL `synchronous` is pinned to NORMAL**, better-sqlite3's build default; Node's build defaults to
+FULL, an fsync per commit. A commit still survives an app crash; the last few may not survive a power cut.
+
+**The known risk.** SQLite now moves with Electron's Node, not with a dependency bump: an Electron
+upgrade can change the SQLite version or a default under the app (Electron 45.5 carries Node 24.22.3
+and SQLite 3.54.1). `node:sqlite` is stability 1.2, release candidate, and the helper needs Node ≥ 24.
+„SQLite in the packaged app" in `docs/VERIFYING.md` is the check after an Electron bump.
+
 ---
 
 ## `check:boot` never causes `warm` — the field's most common outcome is an accepted gap (2026-08-26, WP-70)
@@ -3622,6 +3722,8 @@ guess an article. Still hardcoded, on purpose: the Excel export header (the serv
 resolver) and the landing page's season-card stat (cross-season, while `labels` is per season).
 `artist.kontakte` („Künstler-Kontakte") keeps its own ✎ and does not follow — it is a section
 heading with its own edit surface, not a stray literal.
+
+> 2026-12-08: the Excel export header is gone with the export — see „The Ein-Pager and the Excel export are removed (2026-12-08)".
 
 `project.kicker` („Projekt") and `artist.projekte` („Projekte") are the same structural split and
 were **left alone**: the two German words genuinely differ, so there is no shared word to join.
@@ -3705,6 +3807,8 @@ line with leading spaces and a marker (`    - vier`) is prose to the editor and 
 card *today* — the two halves already disagree — and after the first save of such a note both show
 prose. It needs an import or a pre-WP-49 note to exist at all, and the direction is the honest one,
 since the editor is what the author was looking at while typing.
+
+> 2026-12-08: the .xlsx export is removed, so the first consequence no longer applies — see „The Ein-Pager and the Excel export are removed (2026-12-08)".
 
 **Why 110 corpus cases never found it.** Render-equality is structurally blind here: stored
 `+ Punkt A` renders as a list, the round-trip writes `- Punkt A`, which renders identically, and
@@ -3816,3 +3920,274 @@ So the settings store keeps the deliberate stop already recorded at its `write` 
 retry cannot re-derive, and the within-tab `write`-vs-`write` order stays unguarded because nothing
 bursts it. **If a burst caller for `write` ever appears, the fix is the full three-guard port —
 `queueWrite` *and* the latch — not `queueWrite` on its own.**
+
+## The audit gate blocks on what ships (2026-12-06)
+
+`npm audit --audit-level=high` over all three lockfiles failed every pull request from 2026-12-03
+on `tar`, which reaches the root only through electron-builder and node-gyp — build tooling that
+never reaches a customer, with no fixed release to move to. #259 cleared that one advisory with an
+override; the next one in the build chain would block again, with nothing to do but wait.
+
+So the blocking step (`scripts/audit-shipped.mjs`) fails only on high or critical advisories in
+packages that ship: each directory's production tree, plus `electron` (the runtime) and
+`electron-updater` with its tree, which esbuild bundles into main. A root devDependency that
+`electron/*.ts` starts importing belongs in that list. Everything else stays visible in the weekly
+`.github/workflows/audit.yml`, which never fails, and in the repository's Dependabot alerts.
+
+The `tar` override went again once nothing native was left to compile (`node:sqlite`, #261), and
+with it the `ignore-scripts` it needed: `tar` 7 and its highs are back in the root lockfile, as
+build tooling this gate lets through.
+
+Dependabot's version updates moved from weekly to monthly the same day: dependency chores were
+ten of the last fourteen merged PRs. Security updates are not on that schedule and still arrive
+as soon as an advisory has a fix.
+
+## The core is a page tree (2026-12-07, core v2)
+
+Generation 2 of the season database replaces the fixed artists → projects hierarchy with a tree of
+typed pages, each laying its content out in Bereiche. `docs/ARCHITECTURE.md` describes what is
+there; this records why it has this shape, and what was left out on purpose. The C-numbers tag the
+core calls the way code comments cite them.
+
+**A generic tree, not more fixed kinds.** Generation 1 knew two page kinds and a season level, each
+with its own tables, foreign-key pair, routes, section catalog and print sheet; every new kind of
+thing would have been a third copy of all of it. One `pages` table with a type gives any depth and
+any kind the user names, and collapses the FK pairs — and the CHECKs that kept them consistent —
+into one `page_id` (C1). The conversion keeps every id it can, a project's becoming its page's (C5),
+so custom values, sort rules and subtask parents need no rewrite and each project keeps the colour
+shade its id seeds.
+
+**One home plus references.** A page has exactly one parent, because ownership needs one answer: the
+breadcrumb, what a delete takes, where a copy lands, which colour is inherited. A page with several
+parents gives several. What users want from a second parent is to *see* the page there, and
+`page_refs` („Erscheint auch hier") gives exactly that without owning anything: references are never
+trashed, and every walk over them is deduplicated, because they may loop.
+
+**Typed pages with templates** (C2). A type carries a template; a page that never arranged itself
+stores NULL and follows it, so a template edit reaches every such page — v1's per-kind „Standard"
+generalised to any type. „Als Vorlage für alle" (adopt) is how a page's arrangement becomes the
+standard. Types match across seasons by a stable key, not by name, because users rename the
+built-ins (C8).
+
+**Any Bereich on any page, several of one kind, keys stored explicitly** (C1). v1 had a fixed section
+catalog per page kind, and its custom sections were already the escape hatch for anything else — a
+second link list, a page's main text. Any kind on any page, several of one kind, is the general
+form. On read, NULL or an unknown `bereich_key` means the first Bereich of its kind, so a removed or
+renamed Bereich can never hide an item. But NULL is only that read-time safety net: every write —
+conversion, create, transfer, carry — stores the key the item shows in, because „the first of its
+kind" changes with the next gesture. Left NULL, an item follows whichever list reads first: a second
+link list dragged above „Dokumente" took its links, and an Aufgaben Bereich added at the top of a
+template took every follower's tasks. Moving a list must never move its content. Text is content, not layout (C3): it lives
+in `texts`, searchable and trashable, and the layout holds only its heading.
+
+**The 12-column grid.** v1's two columns (full, half) map onto it exactly, and 12 divides by 2, 3, 4
+and 6, so the new templates' 8 + 4 and 7 + 5 rails need no other unit. `y` is an order key of a
+masonry flow, not a row: a short Bereich lets the next one in its column move up.
+
+**Long content gets the full width** (Andre's call, 2026-12-08: „stuff with lot of content should be
+full width by default, unless its always super short sentences or only couple of words like
+contacts etc."). Aufgaben and Notizen start at 12 columns, in the templates and when added later;
+Termine, Kontakte and Dokumente share a row or stack in a rail. An upgrade rehearsal on the real
+data found the task table clipped on every page with tasks, at each of the customer's screen sizes:
+8 of 12 columns in the 1240 px page column is 779 px, for a table that needs 1091–1207. The data
+draws the line: Notiz texts run to 4k characters with 20 % of their lines over 90, task comments
+reach a p90 line of 137 characters, while Termine (p90 56), Kontakte (51) and link labels (30) stay
+short.
+
+**Künstler pages keep their Termine roll-up** (decided 2026-12-08). The first cut of the Künstler
+template had dropped v1's „Wichtige Termine", but a Künstler page's dates sit on its sub-pages: one
+page in the real data showed 30 rolled-up events. The template now carries a Termine over the
+sub-pages beside Kontakte, as the Projekt page does, and a converted page's roll-up lands in it.
+The preview's eight rows and „alle N anzeigen" keep a long one in check, so it needed no new UI.
+
+**One batch per delete** (C4). A delete stamps everything it takes — a page's whole subtree and
+every row on it — with one batch, and a restore brings the batch back whole. That is the cure
+„Cascading the soft-delete" deferred: a live row now always has live ancestors, so every read is
+`deleted_at IS NULL` and nothing else, and the purge no longer parks trees.
+
+**Seasons stay separate files.** Everything built on one file per season stays true: a window pins
+its season, backups and imports are per file, a season is deleted by deleting it, and a file from a
+newer build is refused for that season alone. A season column in one database would buy nothing the
+transfer does not give, at the cost of all of that. The conversion keeps WP-70's rule — a season
+converts when a window first opens it, snapshot first, all in one transaction (C6). The price of
+separate files is that cross-season work cannot be one transaction; see „duplicate, never lose".
+
+**A copy to a season gets fresh tasks; a move keeps everything.** A copy is next year's festival
+starting from this year's structure: the work starts over — open tasks only, and only when asked;
+first open status, no due date, no completion — and Termine never come along, since they are dated.
+A move is the thing itself changing season, so it takes everything, done tasks and dates included.
+Ids are always fresh in the target, which is never empty.
+
+**Duplicate, never lose.** Two SQLite files cannot commit as one, so every cross-season write orders
+its two commits such that a failure between them leaves the content in *both* seasons: a transfer
+commits the target first and only then trashes the source as a `moved-out` batch („Verschoben nach
+…", 30 days in the Papierkorb), and its undo brings the source back before it removes the target's
+copy. A duplicate is visible and fixable by hand; a loss is neither.
+
+**The cut-over adopts the new standard layouts** (Andre's call, 2026-12-07: „move to the new layout.
+why would you keep the existing one?"). The conversion's mechanism stays a faithful translation of
+every page's arrangement (C7) — the standing rule that rearranging a customer's pages is a decision,
+never a line in a plan, is why the faithful version was built and shown first. On top of it every
+converted page moves onto its type's new template. Content is never lost: a page's own texts and
+link lists, and items of a kind the template lacks, stay below it as Bereiche of their own. View
+Bereiche the template lacks (Statistik, a Künstler page's Aufmerksamkeit) go, and „+ Bereich"
+brings them back. Kept faithfully, every page arranged differently from the old standard would have
+kept an own layout that no later template edit reaches. This is a rearrangement every customer sees
+on first start, so the release notes name it.
+
+**The text-slot rule.** The new Projekt template has one Notiz slot, and converted texts keep their
+own names, so a slot under a generic name would match none of them: a plain cut-over would have
+shown an empty Notiz on top of every page and its actual text appended below. So the slot takes the
+season's most common recurring text name — one on at least two pages and on at least half of the
+type's live pages; only one, since a second named slot would stay empty on every page carrying just
+one of the two. A page without that name puts its first own text into the slot, under its own title;
+a page with no text keeps the empty slot. A link list fills an otherwise empty Links slot the same
+way.
+
+**A kind the season never used stays out of its templates** (decided 2026-12-08). The upgrade
+rehearsal found one real season that is the customer's handbook — how-to texts, links, contacts,
+meeting notes — with not a single event, not even a trashed one. The new templates would have put an
+empty „Keine Termine." box on all nine of its pages and a 468 px „Nächste Termine" on its root. So the
+conversion leaves an item kind (Aufgaben, Termine, Kontakte, Dokumente, their roll-ups included) out
+of a season's stored templates when the season never had one row of it, trashed rows counted: one
+trashed event is a season that used Termine, and its restore needs the Bereich. Views and Notizen
+are not counted. A season with no item row of any kind, trashed ones included, keeps the full
+templates like a fresh one: created in v1 and never filled, it says nothing yet about its use, and
+would otherwise start its real use with gutted templates. What is left re-packs so no half row stays blank — a run of short Bereiche keeps its
+two columns, and where one empties, the rest alternate over both, left first: Kontakte | Dokumente
+at 6 + 6, and on the root Aufmerksamkeit 7 | Dokumente 5 in the row Nächste Termine left. Pages
+following the template simply follow the smaller one, so none gets an own layout from this. Only the
+conversion does it: a fresh season and „Neue Saison" start with the full templates, and the Bereich
+comes back through edit mode or Einstellungen › Seitentypen.
+
+**Left out on purpose:**
+
+- **Per-page column visibility** (WP-59's `task_columns`): the real data showed it unused. `enabled`
+  is the one visibility; a per-page override would have had to survive every type, template and
+  transfer, for nothing.
+- **Saved layouts** (`*_layout_saved`, „Layout speichern / anwenden"): unset everywhere in the real
+  data. Templates and adopt cover what they were for.
+- **Artist- and project-scoped columns** (WP-51): the real data showed none. A scope pinned to a
+  page kind has no meaning on a tree; columns are season-wide.
+- **The `fakten` key**: the „Allgemeines / Beschreibung" section moved into the page header long ago
+  (WP-S); stored layouts still carried the dead key, and the conversion drops it.
+- **Tombstones and hidden entries**: a layout can no longer hold content out of sight, so a removed
+  Bereich is simply absent — back through „+ Bereich", or with its entries from the Papierkorb.
+
+For the stored model this supersedes „Cascading the soft-delete — deferred", „Season scope parity"
+(WP-47), „Spalten je Kontext" (WP-51), „Sichtbarkeit wird lokal" (WP-59), „The saved layout is a
+second store" and the tombstone half of „One 🗑, one outcome" (WP-45).
+
+## A Bereich's fixed height is a cap (2026-12-08)
+
+A Bereich's `h` used to be its height. The Festival template's „Nächste Termine" carries `h 468`, so
+a season without events showed a 468 px box saying „Keine Termine." and pushed everything below it
+down by the empty space. Now `h` is the most a Bereich may take. Shorter content shrinks the box,
+and the grid flows the measured height, so the Bereiche below move up. Longer content behaves as
+before: the body scrolls, and a capped list ends on whole rows followed by „alle N anzeigen"
+(`useFitCount`). The box then ends below `h` by less than a row, where it used to stop at `h` with a
+gap under the last row.
+
+**This changes arrangements customers already have.** Every stored `h` is reread as a cap, so a
+fixed-height Bereich whose content is shorter shrinks on the next start, and what sits below it
+moves up. Nothing is rewritten, and „↕ automatisch" still removes the cap. The release notes name it.
+
+**What the resize gesture does with a cap.** The corner starts from the box as shown. Dragging it
+down past the content sets a larger cap but does not grow the box, which is now the whole point of
+a cap. A box below its cap keeps its `h` exactly on a sideways drag; otherwise a width change would
+have lowered the cap to whatever the content happened to need that day. The edit chrome says „Höhe
+begrenzt" and „Höhe bis N px" instead of „Feste Höhe" and „Höhe fest". Making short content line up
+with a taller neighbour („rails line up") no longer works, because an empty Bereich no longer keeps
+its height.
+
+`useFitCount` starts over on a new tile width or a new cap (`data-fixed`), no longer on any change
+to its scroller's size. Under a cap the scroller's height follows the rows the hook drops, and its
+width moves with its own scrollbar, so starting over on either would never settle. Case BC2 pins the
+empty box, the neighbour moving up, the sideways resize, and the full box still capped.
+
+## The task table fits its Bereich; a row's actions unfold from its ⋯ (2026-12-08)
+
+The upgrade rehearsal found that the full-width Aufgaben Bereich was not enough. At the customer's
+1426×670 laptop window (125 %) the tile is 1074 px, and the real tables — the built-ins, one custom
+text column, comments up to ~500 characters — still needed 1091–1207. The width went to fixed
+minimums, not to content: Aufgabe 192 px, Kommentar 256, and 142 for four always-visible row
+buttons.
+
+**Text columns share what is left; everything else is as wide as its content.** Aufgabe, Kommentar
+and a custom text column have no width of their own, so the table gives them the room the other
+columns leave, and they wrap; status, priority, dates, checkboxes and selects are `w-px`. Their
+minimums came down to 144 and 192 px — not below 192 for Kommentar, because its Markdown may break
+anywhere (`.prose-md`), and narrower it split „Verwendungsnachweis" mid-word on the demo's page 10.
+`max-w-md` stays on Aufgabe and Kommentar: it is what keeps a
+500-character comment from taking all the spare width from the title, and the comment's editor and
+reading view must keep one width so a double click lands the caret where it was (WP-56). The table
+built for the gate (case L3: the built-ins with Priorität and Fällig, „Person", a 510-character
+comment) now needs 1010 px.
+
+**The row actions are a toolbar that unfolds from a ⋯ in a 32 px column, when that column is
+hovered or focused.** Three forms were weighed:
+
+- *On row hover*, the app's `HOVER_ACTIONS`. Measured in case L3, the toolbar then lies over the last
+  data column's first line wherever the pointer is on the row, and a click on the „Person" value
+  landed on „Farbe wählen". The last column is where a custom column sits, and the customer's one
+  custom column is the one they edit.
+- *An overflow menu.* It never covers anything, but ＋ and 🗑, used on every planning pass, would
+  become two clicks each, and the swatch grid would become a popover inside a menu.
+- *On hover of the ⋯ column, or a click on the ⋯* — chosen. A faint ⋯ shows on every row and
+  brightens on row hover, like the ⠿. The toolbar covers the end of the row only while the pointer
+  is on the ⋯ or the toolbar. The ⋯ stays at the toolbar's right end, so the pointer that opened it
+  is on no action. The order is the old one, so Tab walks ＋, ⇄, swatch and 🗑 from the last value.
+  The ⋯ is also a button (`aria-expanded`), because hover alone left touch-only screens without
+  the actions: Tailwind gates `group-hover` on `(hover: hover)`, so on a 2-in-1 in tablet mode a tap
+  unfolded nothing. A click or tap on ⋯ opens the toolbar, and so does keyboard focus
+  (`:focus-visible`) entering it. It closes on ⋯ again, a pointerdown outside the cell, Escape
+  (focus back to ⋯), an action, or focus leaving the cell. It also stays up while its swatch or
+  move menu is open.
+  The rule throughout: the toolbar shows only in a state that also makes it clickable. Keyboard
+  focus on an action (`:focus-visible`) shows it whatever the open state says, so Shift+Tab back
+  from ⋯ or a colour picked by keyboard never leaves a key acting on a hidden button. Focus a
+  mouse leaves behind never shows it: the swatch's `pick` and the delete dialog's return to 🗑 once
+  held it open with `focus-within`, and the next click on the cell's value deleted the task.
+
+**Sideways scrolling is the last resort, and it shows.** When the minimums cannot fit, for example
+with the demo's four custom columns, the table scrolls inside its Bereich as before. The side that
+hides columns now carries a shadow over the table's full height (`[data-scroll-cue]`), because an
+overlay scrollbar shows nothing at rest and a column cut at the tile's edge looked like the end of
+the table. Case L4 pins it.
+
+## The Ein-Pager and the Excel export are removed (2026-12-08)
+
+Decided by Andre on 2026-12-08, verbatim: „also lets drop the pdf print and excel sheet. nobody
+asked for that. lets completly drop it."
+
+Both are gone completely, not hidden behind a setting:
+
+- **The Ein-Pager**: the page bar's „🖨 Ein-Pager", the `#/print/p/:id` sheet (`PrintView`,
+  `PrintSheet`, `lib/printTasks`), `GET /api/print/:id` (`routes/print.ts`, `lib/print.ts`), the
+  „Als PDF speichern" bridge (`savePdf` in the preload, the `save-pdf` channel, `printToPDF` and
+  `sheetFileName` in `electron/`), and every `@media print`, `@page` and `no-print` rule. Nothing
+  else in the app prints, so no print stylesheet is left.
+- **The Excel export**: the page bar's „⬇ Excel" with its „inkl. Unterseiten" menu,
+  `api.exportTasks` and the download helper behind it, `GET /api/export/tasks.xlsx`
+  (`routes/export.ts`), and the `exceljs` dependency. The `unzipper` override (#277) went with it,
+  since ExcelJS was the only package pulling unzipper in, and so did the esbuild external for
+  `@aws-sdk/client-s3`, which only unzipper required. 88 packages left `server/package-lock.json`.
+
+**What stays.** The backup is not the Excel export: „Datenbank exportieren / importieren",
+`/api/backup/export` and `exportFileName` in `electron/exportName.ts` are untouched, and so is the
+diagnostics file on the desktop (WP-54).
+
+**A stale `#/print/…` address** (a bookmark, a restored window) redirects to the same address
+without `print/` (`StalePrintRedirect`): `#/print/p/7` opens page 7, and a pre-tree
+`#/print/artist/:id` continues through `LegacyRedirect`. Browser case AY asserts both.
+
+**The gates lost only what these features had.** The browser gate dropped areas E (the Excel export
+carries the window's season), N–N5 (the sheets on paper, the page break, the way on and off the
+sheet, the PDF bridge, the Ein-Pager with Unterseiten) and BG's sheet-kicker check; `check:api`
+dropped its export and print blocks. Where a print or export response was only the *observer* of
+something that still exists, the assertion moved to another reader instead of going: a roll-up's
+reading order is read from `/api/dashboard`'s `scope`, and a moved task's custom value from
+`/api/tasks`.
+
+Older entries that decided something about the Ein-Pager, the print sheets or the .xlsx carry a
+one-line pointer here; their text is left as it was.

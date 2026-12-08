@@ -13,21 +13,14 @@ landingRouter.get('/', (_req, res) => {
 });
 
 /**
- * Optimistic concurrency, and the whole of WP-53's server half.
+ * Optimistic concurrency (WP-53). A PATCH replaces whole arrays computed from a read, so two
+ * windows computing from the same read destroyed each other's rows. A body's `rev` names the
+ * generation it was computed from; if the blob has moved on, nothing is written and the 409
+ * carries the current content for the re-apply.
  *
- * A PATCH replaces whole arrays, so a client has to compute one from a read — and two windows
- * computing from the *same* read silently destroyed each other's rows, with no Papierkorb behind
- * seasons.json. A body carrying `rev` says which generation it was computed from; if the stored
- * blob has moved on, nothing is written and the current content comes back with the 409 so the
- * caller can re-apply its change without a second GET.
- *
- * **An omitted `rev` still writes unconditionally.** The conditional half is the *client's*
- * contract, not this route's precondition: `demo.ts` calls `patchLanding` in-process and the check
- * scripts drive the route directly, and neither has a generation to name.
- *
- * The compare and the write sit in the same handler with no `await` between them, so no second
- * request can interleave into the gap — a route-level guard is as atomic here as one inside
- * `patchLanding`, and this way `patchLanding` keeps the signature `demo.ts` already calls.
+ * **An omitted `rev` still writes unconditionally** — the condition is the client's contract;
+ * `demo.ts` and the check scripts have no generation to name. No `await` between compare and
+ * write, so the route-level guard is atomic and `patchLanding` keeps its signature.
  */
 landingRouter.patch('/', (req, res) => {
   const body = (req.body ?? {}) as Record<string, unknown>;
@@ -56,7 +49,7 @@ landingRouter.patch('/', (req, res) => {
     const docs: NonNullable<(typeof patch)['documents']> = [];
     for (const raw of body.documents as Array<Record<string, unknown>>) {
       const label = String(raw?.label ?? '').trim();
-      if (!label) return res.status(400).json({ error: 'document label required' });
+      if (!label) return res.status(400).json({ error: 'Ein Dokument braucht eine Bezeichnung.' });
       const url = raw?.url == null ? null : String(raw.url).trim() || null;
       docs.push({ id: typeof raw?.id === 'number' ? raw.id : undefined, label, url });
     }
@@ -85,7 +78,7 @@ landingRouter.patch('/', (req, res) => {
     const sections: NonNullable<(typeof patch)['sections']> = [];
     for (const raw of body.sections as Array<Record<string, unknown>>) {
       const name = String(raw?.name ?? '').trim();
-      if (!name) return res.status(400).json({ error: 'section name required' });
+      if (!name) return res.status(400).json({ error: 'Ein Abschnitt braucht einen Namen.' });
       const value = raw?.value == null ? null : String(raw.value);
       let documents: Array<{ id?: number; label: string; url: string | null }> | undefined;
       if (raw?.documents !== undefined) {
@@ -95,7 +88,7 @@ landingRouter.patch('/', (req, res) => {
         documents = [];
         for (const doc of raw.documents as Array<Record<string, unknown>>) {
           const label = String(doc?.label ?? '').trim();
-          if (!label) return res.status(400).json({ error: 'document label required' });
+          if (!label) return res.status(400).json({ error: 'Ein Dokument braucht eine Bezeichnung.' });
           const url = doc?.url == null ? null : String(doc.url).trim() || null;
           documents.push({ id: typeof doc?.id === 'number' ? doc.id : undefined, label, url });
         }

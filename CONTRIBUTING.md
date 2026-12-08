@@ -43,7 +43,7 @@ Security problems go through [SECURITY.md](SECURITY.md) instead, privately.
 ## Stack
 
 - **Frontend:** React + TypeScript + Vite + Tailwind CSS + TanStack Query
-- **Backend:** Express + better-sqlite3 (one SQLite file = one season's whole database)
+- **Backend:** Express + Node's built-in `node:sqlite` (one SQLite file = one season's whole database)
 - **Shell/packaging:** Electron + electron-builder
 
 Day-to-day work happens in the browser (`npm run dev`); Electron is only the window, the
@@ -108,7 +108,7 @@ app uses Electron's `userData` directory instead. Never put either in a cloud-sy
 ## Repository layout
 
 ```
-server/   Express + better-sqlite3: db.ts (schema), seed.ts, demo.ts, routes/, lib/
+server/   Express + node:sqlite: db.ts (schema), seed.ts, demo.ts, routes/, lib/
 client/   React app: pages/, components/, api/, lib/ (linkify, dates, colors)
 electron/ main.ts, preload.ts, menu.ts, backup.ts
 shared/   time.ts — the timestamp convention, shared by server and Electron
@@ -164,7 +164,8 @@ entry is an assertion that would otherwise have been wrong.
 `.github/workflows/build.yml` has four jobs:
 
 - **`checks`** — on every push, pull request and tag: `npm run typecheck`, `npm run check` and
-  `npm audit` on `ubuntu-latest`.
+  `scripts/audit-shipped.mjs` — `npm audit`, blocking only on what ships — on `ubuntu-latest`.
+  The full audit, build tooling included, runs weekly in `.github/workflows/audit.yml`.
 - **`browser`** — beside `checks`, same trigger: installs Chromium (cached) and runs
   `npm run check:browser` on `ubuntu-latest`. Required to merge into `main`, as `checks` is.
 - **`build`** — only for a `v*` tag or a manual run (`workflow_dispatch`): the `.dmg` on

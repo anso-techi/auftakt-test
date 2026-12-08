@@ -1,28 +1,28 @@
-/**
- * One JSON round trip against the server a gate has booted.
- *
- * Four gates had their own spelling of this — `req`, `post`, `send` and an `api` that throws —
- * differing only in what they do with the result. The round trip itself is the shared part.
- */
+/** One JSON round trip against the server a gate has booted. */
 
 /**
- * `body` is `any` on purpose, and so is the parsed response.
+ * `fetch` on a connection of its own; gates import it under the global's name, so every call to
+ * the server a gate booted goes through it. The global keeps each socket alive for the next
+ * request, and a gate whose event loop is blocked past the server's 5 s keep-alive timeout
+ * (check-backup's synchronous fixture build on a slow runner) sends its next request into a socket
+ * the server already closed. `Connection: close` leaves nothing to go stale. The protection holds
+ * per process, and only while no Node-side fetch to the same server goes around this wrapper. No
+ * retry: the failing request was a POST, and a server that really died still fails on connect.
  *
- * `Response.json()` is typed `Promise<unknown>`, and every assertion in these gates reads a field
- * off the result. Narrowing each one would mean restating the API's whole response shape inside
- * the very scripts whose job is to catch the server disagreeing with that shape — the check would
- * then be against this file's idea of the API rather than against the API.
+ * @type {typeof globalThis.fetch}
+ */
+export const fetch = (input, init = {}) => {
+  const headers = new Headers(init.headers);
+  headers.set('connection', 'close');
+  return globalThis.fetch(input, { ...init, headers });
+};
+
+/**
+ * `body` and the parsed response are `any` on purpose: narrowing them would restate the API's
+ * response shapes inside the scripts whose job is to catch the server disagreeing with them.
  *
- * Never throws on a non-2xx: a 4xx is an assertion subject here at least as often as it is a
- * failure, so the status is returned rather than raised. `ok` rides along for the callers that do
- * want to raise.
- *
- * „No body" is `undefined` and only `undefined`, deliberately. One of the gates this replaced
- * keyed on truthiness instead, which is the same thing for every call site that exists — none
- * passes a falsy-but-defined body — and quietly different for one that does not: `body: null`
- * would have sent no body at all there, and sends the four characters `null` here. `undefined` is
- * the JavaScript answer to „the argument was omitted"; `null` is a value, and a route that reads
- * a body has every right to be told about it.
+ * Never throws on a non-2xx — a 4xx is an assertion subject as often as a failure; `ok` rides along
+ * for callers that want to raise. „No body" is `undefined` only: `body: null` sends `null`.
  *
  * @param {string} url
  * @param {{ method?: string, body?: any, headers?: Record<string, string>, empty?: any }} [opts]
@@ -33,8 +33,7 @@
 export async function request(url, { method = 'GET', body, headers, empty = {} } = {}) {
   const res = await fetch(url, {
     method,
-    // Spread after the content type, so a caller can override it; and no headers at all when
-    // there is no body, which is what a bare GET should send.
+    // Spread after the content type, so a caller can override it; no headers for a bare GET.
     headers: body === undefined ? headers : { 'content-type': 'application/json', ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
   });

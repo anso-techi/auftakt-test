@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { doneStatusValue, getDb } from '../db';
 import { parseCustomValues } from '../lib/customValues';
 import { HttpError } from '../lib/query';
+import { transaction } from '../lib/sqlite';
 
 /**
  * How many rows still hold each option value, and the bulk rewrite that lets one be retired.
@@ -16,7 +17,7 @@ import { HttpError } from '../lib/query';
  * the client's own list-based tallies could not do:
  *  - a live-only count let a category be removed out from under a soft-deleted event that is
  *    restorable for 30 days, orphaning it the moment it came back (PGS-02);
- *  - a `project_id`-filtered count missed values on tasks that were moved out of the project,
+ *  - a page-filtered count missed values on tasks that were moved to another page,
  *    which MoveTaskDialog deliberately keeps (TTU-10).
  *
  * Reassignment lives here rather than in the client for the same reason: `crudRouter.patch`
@@ -60,7 +61,7 @@ export const usageRouter = Router();
 usageRouter.get('/', (_req, res) => {
   res.json({
     event_types: countColumn('events', 'type'),
-    project_statuses: countColumn('projects', 'status'),
+    page_statuses: countColumn('pages', 'status'),
     link_categories: countColumn('links', 'category'),
     task_status: countColumn('tasks', 'status'),
     task_priority: countColumn('tasks', 'priority'),
@@ -71,7 +72,7 @@ usageRouter.get('/', (_req, res) => {
 /** The allowlist of what may be rewritten — a client never names a table or column. */
 const REASSIGN_FIELDS = {
   event_type: { table: 'events', column: 'type' },
-  project_status: { table: 'projects', column: 'status' },
+  page_status: { table: 'pages', column: 'status' },
   link_category: { table: 'links', column: 'category' },
   task_status: { table: 'tasks', column: 'status' },
   task_priority: { table: 'tasks', column: 'priority' },
@@ -112,7 +113,7 @@ usageRouter.post('/reassign', (req, res) => {
       "UPDATE tasks SET custom_values = ?, updated_at = datetime('now', 'localtime') WHERE id = ?",
     );
     let changed = 0;
-    db.transaction(() => {
+    transaction(db, () => {
       for (const row of rows) {
         const values = parseCustomValues(row.custom_values);
         const current = values[key];
@@ -130,14 +131,14 @@ usageRouter.post('/reassign', (req, res) => {
 
   if (field === 'task_status') {
     const done = doneStatusValue(db);
-    // SQLite space format (YYYY-MM-DD HH:MM:SS), matching the transform in entities.ts, so the
-    // string compare behind the archive query stays exact.
+    // Naive local time in the space format, like localStamp() in the entities.ts transform: the
+    // archive cutoff compares it as a string against datetime('now', 'localtime', …).
     const info = db
       .prepare(
         `UPDATE tasks
             SET status = @to,
                 erledigt_am = CASE WHEN @to = @done
-                                   THEN COALESCE(erledigt_am, strftime('%Y-%m-%d %H:%M:%S', 'now'))
+                                   THEN COALESCE(erledigt_am, datetime('now', 'localtime'))
                                    ELSE NULL END,
                 updated_at = datetime('now', 'localtime')
           WHERE status = @from`,

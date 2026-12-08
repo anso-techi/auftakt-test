@@ -1,9 +1,7 @@
 /**
- * Shared query-param parsing for list endpoints. A malformed filter must be a 400, never a
- * silent fallback: a non-numeric value used to be dropped (returning *every* row) and a
- * repeated param (`?x=1&x=2`, which Express parses to an array) reached better-sqlite3 as a
- * non-primitive and threw a 500 (SRV-09). HttpError is mapped to its status by the error
- * middleware in index.ts.
+ * Shared query-param parsing for list endpoints. A malformed filter is a 400, never a silent
+ * fallback to *every* row, nor a 500 from a repeated param (`?x=1&x=2` parses to an array) reaching
+ * SQLite (SRV-09). The error middleware in index.ts maps HttpError to its status.
  */
 export class HttpError extends Error {
   constructor(
@@ -32,10 +30,8 @@ const TASK_SCOPES = ['live', 'archive', 'all'] as const;
 export type TaskScope = (typeof TASK_SCOPES)[number];
 
 /**
- * Parse `?scope=`: absent/empty → `'live'`, an unknown value → 400. The route used to cast the
- * raw param (`as 'live'|'archive'|'all'`), which is compile-time only, so a stale or typo'd
- * value reached listTasks, matched neither branch, and silently mixed long-archived tasks back
- * into the live table (SDL-04).
+ * Parse `?scope=`: absent/empty → `'live'`, an unknown value → 400 — a cast let a typo'd value
+ * silently mix archived tasks into the live table (SDL-04).
  */
 export function scopeParam(v: unknown): TaskScope {
   if (v == null || v === '') return 'live';
@@ -48,13 +44,16 @@ const TASK_ORDERS = ['table', 'due'] as const;
 export type TaskOrder = (typeof TASK_ORDERS)[number];
 
 /**
- * Parse `?order=`: absent/empty → `'table'`, an unknown value → 400. Validated rather than cast,
- * for the reason `scopeParam` above is: a typo that silently falls back reads as „the ordering
- * is broken" at the far end, and the callers that ask for `'due'` (Archiv, Export, Druckbögen)
- * are exactly the ones nobody re-checks after a refactor.
+ * Parse `?order=`: absent/empty → `'table'`, an unknown value → 400, validated like `scopeParam`
+ * because the `'due'` caller (the Archiv) is the one nobody re-checks.
  */
 export function orderParam(v: unknown): TaskOrder {
   if (v == null || v === '') return 'table';
   if (typeof v === 'string' && (TASK_ORDERS as readonly string[]).includes(v)) return v as TaskOrder;
   throw new HttpError(400, 'Ungültiger Order-Parameter');
+}
+
+/** `?below=1` (or `true`): the request spans the page's roll-up scope, not only the page. */
+export function belowParam(v: unknown): boolean {
+  return v === '1' || v === 'true';
 }
