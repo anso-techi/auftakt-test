@@ -596,7 +596,9 @@ verified by hand, and the gate itself is written from this list.
   fields by placeholder — except in the event dialog, whose fields have none. Its four date/time
   inputs carry an explicit `aria-label` (`Beginn — Datum`, `Beginn — Uhrzeit`,
   `Ende (optional) — Datum`, `Ende (optional) — Uhrzeit`) and are the one place `getByLabel`
-  does work. Title, Ort and Notizen there still have to be addressed positionally.
+  does work, together with the „ungefähr" checkbox beside Beginn (`Uhrzeit ungefähr`, disabled
+  while that row has no clock time). Title, Ort and Notizen there still have to be addressed
+  positionally.
 - **`TextInput` renders no `type` attribute** unless one is passed, so `input[type="text"]` misses
   every untyped field. In the event dialog `input:not([type])` matches Titel and Ort — two, but
   only while the Notizen link bar is closed: `RichTextEditor` mounts `Link-Text` and
@@ -2243,6 +2245,8 @@ lives on the root page 20. So „task 29 on `#/project/7`" is task 29 on `#/p/7`
 - **The root's „Nächste Termine" is one list: page 20's own Termine and the ones rolled up from
   below.** Rows without a date come first, „Datum offen" in the date column (event 8), then every
   row by its **start** — so the overnight event 10 (23:00 to 01:00) sorts by the day it begins.
+  Event 10 is also the demo's one approximate time (`time_approx`): its row reads „ca. 23:00", and
+  it sorts exactly as it would without the „ca.".
   There are no blocks and no window: 8, 2, 11, 5, 1, 10, 4, 3, 20, 7, 21, and the fixed-height
   Bereich shows what fits before „alle 11 anzeigen" (`[data-show-all]`). Event 6 is nine days past
   and event 9 is in the Papierkorb; **both must be absent**, and either one appearing is a real

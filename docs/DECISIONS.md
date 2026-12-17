@@ -4228,3 +4228,24 @@ with a circle, set the comment small and grey under the title, and folded the do
   „Kommentar hinzufügen" moved into the row's ⋯ actions. A „+ Kommentar" behind the title that
   showed only on hover was tried and dropped: even invisible it kept its width, so titles wrapped a
   line earlier.
+
+## „ca. 19:00": an approximate time is a flag beside the clock time, not a time of day (2026-12-17)
+
+Asked for by the customer: an evening event whose exact time is not known yet should still sit
+among the other events of that day. Left without a time it is all-day, and all-day sorts first.
+
+- **A flag, not „morgens / mittags / abends".** A time of day was offered and not taken: it needs
+  an order of its own against the clock times (where does „abends" go next to 18:30?), and every
+  reader of `start_at` would have to learn a fourth shape. „ungefähr" keeps `start_at` exactly as
+  it is, so every list, the roll-ups and the search sort the event by the time typed, and only the
+  display adds „ca.".
+- **Not a return of the checkboxes WP-40 removed** („The event dialog derives its mode"). Those
+  stated something the boxes already said. Whether a time is a guess is not in the boxes, and the
+  flag cannot disagree with them: `withTimeApprox` stores 0 for an all-day or undated event, and
+  the dialog shows the box disabled and unticked until there is a clock time.
+- **One box, on Beginn.** „ca. 19:00–21:00" qualifies the whole event; a second box for the end
+  would be a distinction no list could show.
+- **No `SCHEMA_VERSION` bump.** The column is added by an idempotent step (`ensureEventTimeApprox`),
+  and an older build does not misread the shape: it ignores the column and shows the time without
+  „ca.". The one thing an older build then cannot do is move or copy an event into a season this
+  build has never opened: its row copy carries the column, and that season lacks it.

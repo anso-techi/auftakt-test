@@ -97,8 +97,8 @@ name a second season in the body. The request context stays the source; the othe
 `initDb(db, isFresh, opts)` is **the single initialisation path** (`getDb()`, `createSeason()`, and
 through `getDb()` `seasonDb()`): `assertSchemaSupported`; the conversion, if the file still holds
 generation 1 or 0 (`needsV2Conversion` — by shape, not by stamp alone, so a hand-lowered stamp never
-converts twice); `SCHEMA_V2` and the idempotent ensure-steps (settings, built-in columns, built-in
-types, the root page); pruning day-old `undo_journal` rows; the `user_version` stamp. `isFresh` is
+converts twice); `SCHEMA_V2` and the idempotent ensure-steps (`events.time_approx`, settings,
+built-in columns, built-in types, the root page); pruning day-old `undo_journal` rows; the `user_version` stamp. `isFresh` is
 decided *before* the open, since `openDb()` creates the file.
 
 **The conversion runs on a season's first open, never for every season at boot** (WP-70, C6).

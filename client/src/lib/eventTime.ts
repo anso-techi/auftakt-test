@@ -1,12 +1,13 @@
 /**
- * The event dialog's four date/time boxes ⇄ the three stored columns (WP-40). The mode is derived
+ * The event dialog's four date/time boxes ⇄ the stored columns (WP-40). The mode is derived
  * from what is in the boxes — docs/DECISIONS.md „The event dialog derives its mode; the checkboxes
  * do not come back" — and lives here, not in `EventEditor`, so `check:unit` reaches it.
  *
  * The stored form must not change (`dates.ts`; every event reader reads it):
- *   start_at  NULL | "YYYY-MM-DD" | "YYYY-MM-DDTHH:mm"
- *   end_at    same
- *   all_day   1 for the date-only form, 0 for the timed one and for a row with no date at all
+ *   start_at     NULL | "YYYY-MM-DD" | "YYYY-MM-DDTHH:mm"
+ *   end_at       same
+ *   all_day      1 for the date-only form, 0 for the timed one and for a row with no date at all
+ *   time_approx  1 only beside a clock time („ca. 19:00"), else 0 — `withTimeApprox`
  *
  * No `Date` is constructed here, `nextDay` included: every value is a naive local string, and a
  * `Date` round-trip is how that convention breaks (`dates.ts`, `scripts/check-dates.mjs`).
@@ -133,6 +134,22 @@ export function whenFromFields(f: EventFields): EventWhen {
   const end_at = !endDate ? null : f.endTime ? `${endDate}T${f.endTime}` : endDate;
 
   return { start_at, end_at, all_day: f.startTime ? 0 : 1 };
+}
+
+/** `EventWhen` with the „ungefähr" box applied — what „Speichern" sends for the date and time. */
+export interface EventWhenApprox extends EventWhen {
+  time_approx: 0 | 1;
+}
+
+/**
+ * The „ungefähr" box → `time_approx`. It qualifies a clock time, so an all-day or undated event
+ * stores 0 whatever the box says: one more thing derived from the boxes, not a mode of its own
+ * (docs/DECISIONS.md). A clock time is there when `start_at` is longer than a date — the length is
+ * the authority, as in `fieldsFromEvent`. Sorting is untouched: „ca. 19:00" sorts as 19:00.
+ */
+export function withTimeApprox(when: EventWhen, approx: boolean): EventWhenApprox {
+  const timed = !!when.start_at && when.start_at.length > 10;
+  return { ...when, time_approx: approx && timed ? 1 : 0 };
 }
 
 /**

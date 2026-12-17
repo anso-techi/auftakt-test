@@ -6,9 +6,10 @@ import {
   untouchedWhen,
   whenFromFields,
   withStartDate,
+  withTimeApprox,
   type EventFields,
 } from './eventTime';
-import { formatEventWhen } from './dates';
+import { approxPrefix, formatEventWhen } from './dates';
 
 /**
  * WP-40 replaced the event dialog's two checkboxes with four date/time boxes, so the event's mode
@@ -354,5 +355,50 @@ describe('eventTimeProblem', () => {
     // A zero-length appointment is a marker, not a mistake.
     expect(eventTimeProblem(F('2026-09-04', '19:30', '2026-09-04', '19:30'))).toBeNull();
     expect(eventTimeProblem(F('2026-09-04', '', '2026-09-04'))).toBeNull();
+  });
+});
+
+describe('withTimeApprox', () => {
+  it('marks a timed event approximate, and leaves the times as they are', () => {
+    const when = whenFromFields(F('2026-09-04', '19:30', '', '21:15'));
+    expect(withTimeApprox(when, true)).toEqual({ ...when, time_approx: 1 });
+    expect(withTimeApprox(when, false)).toEqual({ ...when, time_approx: 0 });
+  });
+
+  it('stores 0 where there is no clock time to qualify', () => {
+    // The box keeps its tick in the dialog; what is stored follows the boxes, like `all_day`.
+    expect(withTimeApprox(whenFromFields(F('2026-09-04')), true).time_approx).toBe(0);
+    expect(withTimeApprox(whenFromFields(F('2026-09-04', '', '2026-09-06')), true).time_approx).toBe(0);
+    expect(withTimeApprox(whenFromFields(F('')), true).time_approx).toBe(0);
+  });
+
+  it('reads an untouched imported row by its length, seconds included', () => {
+    const ev = { start_at: '2026-09-04T19:30:00', end_at: null, all_day: 0 };
+    const stored = untouchedWhen(ev, fieldsFromEvent(ev));
+    expect(stored).not.toBeNull();
+    expect(withTimeApprox(stored!, true)).toEqual({ ...ev, time_approx: 1 });
+  });
+});
+
+describe('„ca." in formatEventWhen', () => {
+  const at = (start_at: string, end_at: string | null, time_approx = 1) => ({ start_at, end_at, all_day: 0, time_approx });
+
+  it('puts one „ca." before the start, for the whole span', () => {
+    expect(formatEventWhen(at('2026-09-04T19:30', '2026-09-04T21:15'))).toBe('04.09.2026, ca. 19:30–21:15');
+    expect(formatEventWhen(at('2026-09-04T19:30', null))).toBe('04.09.2026, ca. 19:30');
+    expect(formatEventWhen(at('2026-09-04T23:00', '2026-09-05T01:00'))).toBe('04.09.2026, ca. 23:00 – 05.09.2026, 01:00');
+  });
+
+  it('is absent for an exact time, and for a row with no clock time whatever its flag says', () => {
+    expect(formatEventWhen(at('2026-09-04T19:30', null, 0))).toBe('04.09.2026, 19:30');
+    expect(approxPrefix({ start_at: '2026-09-04', all_day: 1, time_approx: 1 })).toBe('');
+    expect(approxPrefix({ start_at: null, time_approx: 1 })).toBe('');
+    expect(formatEventWhen({ start_at: '2026-09-04', end_at: null, all_day: 1, time_approx: 1 })).toBe('04.09.2026');
+  });
+
+  it('round-trips through the dialog: what it saves renders the „ca." it shows', () => {
+    const ev = at('2026-09-04T19:30', '2026-09-04T21:15');
+    const saved = withTimeApprox(whenFromFields(fieldsFromEvent(ev)), !!ev.time_approx);
+    expect(formatEventWhen(saved)).toBe(formatEventWhen(ev));
   });
 });

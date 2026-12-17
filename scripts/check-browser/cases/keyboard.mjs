@@ -103,6 +103,13 @@ export async function runKeyboard(fixtures) {
   await k.goto(`${UI}/#/p/1`);
   await k.reload();
   await ready(k);
+  // Event 10 is the demo's one approximate time: „ca." before it, and still after the 19:30 concert.
+  const termine = await until(() => tile(k, 'termine').innerText(), (t) => /Aftershow-Set/.test(t), 8000);
+  check(
+    'eine ungefähre Uhrzeit steht mit „ca.“ in der Liste, nach der Uhrzeit einsortiert',
+    /ca\. 23:00/.test(termine) && termine.indexOf('Eröffnungskonzert') < termine.indexOf('Aftershow-Set'),
+    termine.replace(/\s+/g, ' ').slice(0, 300),
+  );
   await tile(k, 'termine').getByRole('button', { name: 'Termin', exact: true }).click();
   await k.getByRole('heading', { name: 'Neuer Termin' }).waitFor({ timeout: 8000 });
   const eventDialog = k.locator('.fixed.inset-0').first();
@@ -147,6 +154,14 @@ export async function runKeyboard(fixtures) {
     5000,
   );
   check('Escape schließt nur das Menü und gibt den Fokus an die Pille zurück', returnedToPill.haspopup === 'listbox' && returnedToPill.inCard, JSON.stringify(returnedToPill));
+  // „ungefähr" qualifies a clock time, so it waits for one; the summary renders what Speichern sends.
+  const approxBox = eventDialog.getByLabel('Uhrzeit ungefähr');
+  check('„ungefähr“ ist ohne Uhrzeit gesperrt', await approxBox.isDisabled().catch(() => false));
+  await eventDialog.getByLabel('Beginn — Datum').fill('2099-10-01');
+  await eventDialog.getByLabel('Beginn — Uhrzeit').fill('19:00');
+  await approxBox.check().catch(() => {});
+  const summary = await until(() => eventDialog.innerText(), (t) => /01\.10\.2099, ca\. 19:00/.test(t), 3000);
+  check('…mit Uhrzeit setzbar, und die Zusammenfassung sagt „ca.“', /01\.10\.2099, ca\. 19:00/.test(summary), summary.replace(/\s+/g, ' ').slice(0, 300));
   // ✕ and „Abbrechen" are deliberate exits and never ask about changes — Escape here would.
   //
   // Hit-tested first: the dialog lives in its tile's DOM, and a tile that formed a stacking

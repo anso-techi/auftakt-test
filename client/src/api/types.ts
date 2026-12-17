@@ -127,6 +127,8 @@ export interface EventItem extends SoftDeletable, Placed {
   start_at: string | null;
   end_at: string | null;
   all_day: number;
+  /** 1: the clock time is approximate, shown as „ca. 19:00"; 0 for an all-day or undated event. */
+  time_approx: number;
   location: string | null;
   notes: string | null;
   sort_order: number;
@@ -237,7 +239,7 @@ export type ContactUpdate = Partial<
 export type ContactCreate = ContactUpdate & Pick<Contact, 'page_id' | 'name'>;
 
 export type EventUpdate = Partial<
-  Pick<EventItem, 'type' | 'title' | 'start_at' | 'end_at' | 'all_day' | 'location' | 'notes' | 'sort_order'>
+  Pick<EventItem, 'type' | 'title' | 'start_at' | 'end_at' | 'all_day' | 'time_approx' | 'location' | 'notes' | 'sort_order'>
 > &
   ItemPlace;
 export type EventCreate = EventUpdate & Pick<EventItem, 'page_id' | 'type' | 'title'>;
@@ -383,7 +385,7 @@ export interface TaskStats {
  */
 export type UpcomingEvent = Pick<
   EventItem,
-  'id' | 'page_id' | 'bereich_key' | 'type' | 'title' | 'start_at' | 'end_at' | 'all_day' | 'location'
+  'id' | 'page_id' | 'bereich_key' | 'type' | 'title' | 'start_at' | 'end_at' | 'all_day' | 'time_approx' | 'location'
 >;
 
 /** `GET /api/dashboard?page_id=&below=` — the numbers a page's roll-up Bereiche display. */

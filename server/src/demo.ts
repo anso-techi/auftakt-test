@@ -567,8 +567,9 @@ const EVENTS = [
   // start_at NULL = "Datum offen" (TBD) — renders as its own block above the dated events.
   { id: 8, artist_id: null, project_id: 7, type: 'Termin', title: 'Nachholtermin Solo-Rezital', start_at: null, end_at: null, all_day: 0, location: null },
   // Crosses midnight: the shape the event dialog *derives* (23:00–01:00 with no end date typed)
-  // and the one `withStartDate` has to keep overnight when the event is moved (WP-40).
-  { id: 10, artist_id: null, project_id: 1, type: 'Auftritt', title: 'Aftershow-Set', start_at: at(14, '23:00'), end_at: at(15, '01:00'), all_day: 0, location: 'Club' },
+  // and the one `withStartDate` has to keep overnight when the event is moved (WP-40). Its time is
+  // a guess („ca. 23:00"), the one approximate row: it still sorts after the 19:30 concert.
+  { id: 10, artist_id: null, project_id: 1, type: 'Auftritt', title: 'Aftershow-Set', start_at: at(14, '23:00'), end_at: at(15, '01:00'), all_day: 0, time_approx: 1, location: 'Club' },
   // Soft-deleted event — a leaf in the trash.
   { id: 9, artist_id: null, project_id: 3, type: 'Termin', title: 'Abgesagter Soundcheck', start_at: days(9), end_at: null, all_day: 1, location: null, deleted_at: stamp(-8) },
   // Season-level event (no parent at all, WP-47) — fills „Saison-Termine" on the Übersicht and
@@ -1353,6 +1354,7 @@ function seedFestival(db: Database): void {
       start_at: e.start_at,
       end_at: e.end_at,
       all_day: e.all_day,
+      time_approx: e.time_approx ?? 0,
       location: e.location,
       notes: e.notes ?? null,
       sort_order: i,

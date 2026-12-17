@@ -100,7 +100,7 @@ export function attentionTasks(db: Database, pageIds: readonly number[], done: s
 export function upcomingEvents(db: Database, pageIds: readonly number[]): unknown[] {
   return db
     .prepare(
-      `SELECT e.id, e.page_id, e.bereich_key, e.type, e.title, e.start_at, e.end_at, e.all_day, e.location
+      `SELECT e.id, e.page_id, e.bereich_key, e.type, e.title, e.start_at, e.end_at, e.all_day, e.time_approx, e.location
          FROM events e
         WHERE e.deleted_at IS NULL AND ${ON_PAGES('e')}
           AND (e.start_at IS NULL OR date(COALESCE(e.end_at, e.start_at)) >= date('now', 'localtime'))

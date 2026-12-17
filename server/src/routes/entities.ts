@@ -404,7 +404,7 @@ tasksRouter.post('/:id/tree/restore', (req, res) => {
 
 export const eventsRouter = crudRouter({
   table: 'events',
-  writable: ['page_id', 'bereich_key', 'type', 'title', 'start_at', 'end_at', 'all_day', 'location', 'notes', 'sort_order'],
+  writable: ['page_id', 'bereich_key', 'type', 'title', 'start_at', 'end_at', 'all_day', 'time_approx', 'location', 'notes', 'sort_order'],
   createOnly: ['page_id'],
   createOnlyMessage: MOVE_VIA_TRANSFER,
   // start_at is optional: NULL means "Datum offen" (TBD), rendered as a label client-side.

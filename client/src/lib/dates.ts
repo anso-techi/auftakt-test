@@ -63,6 +63,17 @@ export interface EventLike {
   start_at: string | null;
   end_at?: string | null;
   all_day?: number | boolean;
+  time_approx?: number | boolean;
+}
+
+/**
+ * „ca. " before an approximate clock time, else `''`. Only a timed event has one: the dialog stores
+ * 0 for every other shape (`withTimeApprox`), and this does not trust a row that says otherwise.
+ */
+export function approxPrefix(ev: EventLike): string {
+  const approx = ev.time_approx === 1 || ev.time_approx === true;
+  const timed = !(ev.all_day === 1 || ev.all_day === true) && !!parseLocal(ev.start_at)?.hasTime;
+  return approx && timed ? 'ca. ' : '';
 }
 
 /**
@@ -72,6 +83,7 @@ export interface EventLike {
  *   timed same day      → "04.09.2026, 22:00–23:00"
  *   timed, open end     → "04.09.2026, 22:00"
  *   timed across days   → "03.09.2026, 23:25 – 04.09.2026, 01:00"
+ *   approximate time    → "04.09.2026, ca. 22:00–23:00" — one „ca." for the whole span
  */
 export function formatEventWhen(ev: EventLike): string {
   const s = parseLocal(ev.start_at);
@@ -86,7 +98,7 @@ export function formatEventWhen(ev: EventLike): string {
     return `${formatDayMonth(s, !sameYear)}–${formatDayMonth(e, true)}`;
   }
 
-  const startStr = `${formatDayMonth(s, true)}, ${pad(s.h)}:${pad(s.mi)}`;
+  const startStr = `${formatDayMonth(s, true)}, ${approxPrefix(ev)}${pad(s.h)}:${pad(s.mi)}`;
   if (!e) return startStr;
   if (sameDay) return `${startStr}–${pad(e.h)}:${pad(e.mi)}`;
   return `${startStr} – ${formatDayMonth(e, true)}, ${pad(e.h)}:${pad(e.mi)}`;

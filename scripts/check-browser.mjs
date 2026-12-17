@@ -81,7 +81,7 @@ const SCENARIOS = [
   { name: 'records', run: runRecords, checks: 37 },
   { name: 'render', run: runRender, checks: 159 },
   { name: 'settings', run: runSettings, checks: 59 },
-  { name: 'keyboard', run: runKeyboard, checks: 35 },
+  { name: 'keyboard', run: runKeyboard, checks: 38 },
   { name: 'electron', run: runElectron, checks: 41 },
   { name: 'announcements', run: runAnnouncements, checks: 33 },
   { name: 'subtasks', run: runSubtasks, checks: 55 },

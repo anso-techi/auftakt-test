@@ -382,9 +382,28 @@ try {
     // `in`, not `== null`: a selected-but-NULL column is still shipped.
     check('no upcoming row carries notes', !dash.upcoming.some((e) => 'notes' in e), JSON.stringify(Object.keys(row ?? {})));
     // The other half — what the Termine Bereich renders: a dropped column is a blank cell.
-    const want = ['id', 'page_id', 'bereich_key', 'type', 'title', 'start_at', 'end_at', 'all_day', 'location'];
+    const want = ['id', 'page_id', 'bereich_key', 'type', 'title', 'start_at', 'end_at', 'all_day', 'time_approx', 'location'];
     const missing = want.filter((k) => !(k in (row ?? {})));
     check('every column the page renders is there', missing.length === 0, missing.join(', '));
+  }
+
+  // „ca. 19:00": a writable flag beside the time, and it does not move the event in the order.
+  console.log('\n== an approximate time is stored and sorts by its time');
+  {
+    const artist = await artistPage('Ungefähr');
+    const exact = (title, start_at) => ok('POST', '/events', { page_id: artist.id, type: 'Termin', title, start_at, all_day: 0 });
+    await exact('UA Probe', '2099-10-01T17:00');
+    const guess = await ok('POST', '/events', { page_id: artist.id, type: 'Termin', title: 'UA Empfang', start_at: '2099-10-01T19:00', all_day: 0, time_approx: 1 });
+    await exact('UA Konzert', '2099-10-01T20:00');
+    check('the flag is stored', guess.time_approx === 1, JSON.stringify(guess));
+    const copy = await ok('POST', `/events/${guess.id}/duplicate`);
+    check('a duplicate keeps it', copy.time_approx === 1, JSON.stringify(copy));
+    await ok('DELETE', `/events/${copy.id}`);
+    const cleared = await ok('PATCH', `/events/${guess.id}`, { time_approx: 0 });
+    check('…and a PATCH clears it', cleared.time_approx === 0, JSON.stringify(cleared));
+    await ok('PATCH', `/events/${guess.id}`, { time_approx: 1 });
+    const order = (await ok('GET', `/events?page_id=${artist.id}`)).filter((e) => e.title.startsWith('UA ')).map((e) => e.title);
+    check('it sorts by its time, between the exact ones', order.join(' | ') === 'UA Probe | UA Empfang | UA Konzert', order.join(' | '));
   }
 
   // ------------------------------------------------------------------ settings (SDL-06)

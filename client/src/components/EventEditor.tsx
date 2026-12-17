@@ -13,6 +13,7 @@ import {
   untouchedWhen,
   whenFromFields,
   withStartDate,
+  withTimeApprox,
   type EventFields,
 } from '../lib/eventTime';
 import { useGuardedAction, useInvalidateAll, useUndoablePatch } from '../hooks';
@@ -53,6 +54,7 @@ export function EventEditor({
     location: event?.location ?? '',
     notes: event?.notes ?? '',
     when: fieldsFromEvent(event),
+    approx: !!event?.time_approx,
   }));
 
   const [type, setType] = useState(initial.type);
@@ -62,6 +64,9 @@ export function EventEditor({
   // Four plain strings — the mode („ganztägig", „Datum offen") is derived from them on save
   // rather than carried in checkboxes of its own. See `lib/eventTime.ts` for the rules.
   const [fields, setFields] = useState<EventFields>(initial.when);
+  // „ungefähr" keeps its tick while the time box is empty, so a time typed back brings the „ca."
+  // back; what is stored is derived (`withTimeApprox`).
+  const [approx, setApprox] = useState(initial.approx);
   const [busy, setBusy] = useState(false);
   const [titleTouched, setTitleTouched] = useState(false);
   /**
@@ -109,14 +114,15 @@ export function EventEditor({
     title !== initial.title ||
     location !== initial.location ||
     notes !== initial.notes ||
+    approx !== initial.approx ||
     timesTouched;
 
-  // The three date columns as „Speichern" would write them — also what the summary below the
+  // The date columns as „Speichern" would write them — also what the summary below the
   // fields renders, so it cannot describe something other than what lands in the database. A row
   // whose four boxes are untouched is written back exactly as it was read rather than derived,
   // and nothing about it is refused; `untouchedWhen` carries the why.
   const stored = untouchedWhen(event, fields);
-  const when = stored ?? whenFromFields(fields);
+  const when = withTimeApprox(stored ?? whenFromFields(fields), approx);
   // The second blocking reason, shown next to the fields it is about *and* in the footer. A
   // half-typed box comes first: its value is `''`, so every rule below it — and the summary —
   // would describe an event without the date or time the box is visibly showing.
@@ -235,6 +241,24 @@ export function EventEditor({
                 onChange={setField(row.time)}
               />
             </div>
+            {/* One box for the whole event, so only on Beginn: „ca. 19:00–21:00" in the list. It
+                means nothing without a clock time, hence disabled (and shown unticked) then. */}
+            {row.key === 'start' && (
+              <label
+                title="Die Uhrzeit steht noch nicht fest: In der Liste steht „ca.“ davor, einsortiert wird der Termin trotzdem nach dieser Uhrzeit."
+                className={`flex items-center gap-2 pb-2 text-sm ${fields.startTime ? 'text-neutral-700' : 'text-neutral-400'}`}
+              >
+                <input
+                  type="checkbox"
+                  aria-label="Uhrzeit ungefähr"
+                  checked={approx && !!fields.startTime}
+                  disabled={!fields.startTime}
+                  onChange={(e) => setApprox(e.target.checked)}
+                  className="h-4 w-4 accent-neutral-800"
+                />
+                ungefähr
+              </label>
+            )}
           </div>
         ))}
 

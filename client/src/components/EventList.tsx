@@ -4,7 +4,7 @@ import { EventEditor, type ItemTarget } from './EventEditor';
 import { api } from '../api/client';
 import type { CustomColumnOption, EventItem, ID, UpcomingEvent } from '../api/types';
 import { contrastText } from '../lib/colors';
-import { formatEventWhen, parseLocal, weekdayShort } from '../lib/dates';
+import { approxPrefix, formatEventWhen, parseLocal, weekdayShort } from '../lib/dates';
 import { useFitCount } from '../lib/fitCount';
 import { Markdown } from './Markdown';
 import { CopyIcon, PencilIcon, TrashIcon } from './icons';
@@ -28,7 +28,8 @@ function whenDetail(ev: UpcomingEvent): string {
   if (!sameDay) return formatEventWhen(ev);
   if (ev.all_day === 1) return '';
   const hm = (p: { h: number; mi: number }) => `${String(p.h).padStart(2, '0')}:${String(p.mi).padStart(2, '0')}`;
-  return e ? `${hm(s)}–${hm(e)} Uhr` : `${hm(s)} Uhr`;
+  const ca = approxPrefix(ev);
+  return e ? `${ca}${hm(s)}–${hm(e)} Uhr` : `${ca}${hm(s)} Uhr`;
 }
 
 /**

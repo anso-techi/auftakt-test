@@ -1030,6 +1030,7 @@ export function initDb(db: Database, isFresh: boolean, opts: InitOptions = { sna
     if (report) opts.onConverted?.(report);
   }
   db.exec(SCHEMA_V2);
+  ensureEventTimeApprox(db);
   ensureDefaultSettings(db);
   dropUnusedSettings(db);
   migrateStampsToLocal(db, isFresh);
@@ -1632,6 +1633,18 @@ function migrateStampsToLocal(db: Database, isFresh: boolean): void {
     tx();
   }
   setSetting(db, STAMPS_LOCAL_KEY, '1');
+}
+
+/**
+ * `events.time_approx` („ca. 19:00"), added after generation 2 shipped: `CREATE TABLE IF NOT EXISTS`
+ * leaves an existing table alone, so a file from before it gains the column here. Detects itself.
+ * No `SCHEMA_VERSION` bump: an older build does not misread the shape, it ignores the column and
+ * shows the time without „ca.".
+ */
+function ensureEventTimeApprox(db: Database): void {
+  const cols = db.prepare('PRAGMA table_info(events)').all() as Array<{ name: string }>;
+  if (cols.some((c) => c.name === 'time_approx')) return;
+  db.exec('ALTER TABLE events ADD COLUMN time_approx INTEGER NOT NULL DEFAULT 0');
 }
 
 /** Whether a stored `options` blob still holds at least one usable category. */

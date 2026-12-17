@@ -632,6 +632,25 @@ console.log('\n── 8. Versions');
   check('a fresh season writes no snapshot', !existsSync(db2.preV2SnapshotPath(file)));
   db.close();
 }
+{
+  // A generation-2 file from before `events.time_approx`: the column is dropped by hand, since no
+  // build that wrote that shape is kept around. The next open adds it back, the row unchanged.
+  const file = join(tmp, 'pre-approx.db');
+  const db = lib.openDb(file);
+  db2.initDb(db, true);
+  const rootId = one(db, 'SELECT id FROM pages WHERE parent_id IS NULL').id;
+  db.prepare("INSERT INTO events (page_id, type, title, start_at, all_day) VALUES (?, 'Termin', 'Vorher', '2026-09-04T19:30', 0)").run(rootId);
+  db.exec('ALTER TABLE events DROP COLUMN time_approx');
+  db.close();
+  const again = openV2(file);
+  const ev = one(again.db, "SELECT * FROM events WHERE title = 'Vorher'");
+  check('an older generation-2 file gains events.time_approx, 0 for its rows, stamp unchanged',
+    ev?.time_approx === 0 && ev?.start_at === '2026-09-04T19:30' && n(again.db, 'SELECT user_version AS n FROM pragma_user_version') === 2, json(ev));
+  again.db.close();
+  const third = openV2(file);
+  check('…and the next open leaves it alone', rows(third.db, 'PRAGMA table_info(events)').filter((c) => c.name === 'time_approx').length === 1);
+  third.db.close();
+}
 
 /* ---------- 9. the oldest shapes the v1 chain still repairs ---------- */
 
