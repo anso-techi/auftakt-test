@@ -99,6 +99,17 @@ export async function runKeyboard(fixtures) {
   // end of the body — so `topDialog()` stops being the dialog the moment it opens. Everything
   // below therefore addresses the Modal as the *first* one.
   console.log('\nS2 · Das portalte Menü ist die Ausnahme (RTE-11)');
+  // Event 4 on page 22 is the demo's one „vorläufig" row: a yellow box, its pill, „Uhrzeit ?".
+  await k.goto(`${UI}/#/p/22`);
+  await k.reload();
+  await ready(k);
+  const unsure = k.locator('[data-event="4"]').first();
+  const unsureText = await until(() => unsure.innerText().catch(() => ''), (t) => /Anreise/.test(t), 8000);
+  check(
+    'ein vorläufiger Termin ist markiert und zeigt „Uhrzeit ?“',
+    (await unsure.getAttribute('data-tentative').catch(() => null)) === 'true' && /vorläufig/i.test(unsureText) && /Uhrzeit \?/.test(unsureText),
+    unsureText.replace(/\s+/g, ' '),
+  );
   // Page 21 has no Termine Bereich; page 1 does.
   await k.goto(`${UI}/#/p/1`);
   await k.reload();
@@ -162,6 +173,11 @@ export async function runKeyboard(fixtures) {
   await approxBox.check().catch(() => {});
   const summary = await until(() => eventDialog.innerText(), (t) => /01\.10\.2099, ca\. 19:00/.test(t), 3000);
   check('…mit Uhrzeit setzbar, und die Zusammenfassung sagt „ca.“', /01\.10\.2099, ca\. 19:00/.test(summary), summary.replace(/\s+/g, ' ').slice(0, 300));
+  // „vorläufig" without a clock time is a missing time, not „ganztägig".
+  await eventDialog.getByRole('button', { name: 'vorläufig', exact: true }).click().catch(() => {});
+  await eventDialog.getByLabel('Beginn — Uhrzeit').fill('').catch(() => {});
+  const openTime = await until(() => eventDialog.innerText(), (t) => /Uhrzeit noch offen · 01\.10\.2099/.test(t), 3000);
+  check('„vorläufig“ ohne Uhrzeit heißt „Uhrzeit noch offen“, nicht „Ganztägig“', /Uhrzeit noch offen · 01\.10\.2099/.test(openTime), openTime.replace(/\s+/g, ' ').slice(0, 300));
   // ✕ and „Abbrechen" are deliberate exits and never ask about changes — Escape here would.
   //
   // Hit-tested first: the dialog lives in its tile's DOM, and a tile that formed a stacking

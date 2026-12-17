@@ -382,7 +382,7 @@ try {
     // `in`, not `== null`: a selected-but-NULL column is still shipped.
     check('no upcoming row carries notes', !dash.upcoming.some((e) => 'notes' in e), JSON.stringify(Object.keys(row ?? {})));
     // The other half — what the Termine Bereich renders: a dropped column is a blank cell.
-    const want = ['id', 'page_id', 'bereich_key', 'type', 'title', 'start_at', 'end_at', 'all_day', 'time_approx', 'location'];
+    const want = ['id', 'page_id', 'bereich_key', 'type', 'title', 'start_at', 'end_at', 'all_day', 'time_approx', 'tentative', 'location'];
     const missing = want.filter((k) => !(k in (row ?? {})));
     check('every column the page renders is there', missing.length === 0, missing.join(', '));
   }
@@ -404,6 +404,11 @@ try {
     await ok('PATCH', `/events/${guess.id}`, { time_approx: 1 });
     const order = (await ok('GET', `/events?page_id=${artist.id}`)).filter((e) => e.title.startsWith('UA ')).map((e) => e.title);
     check('it sorts by its time, between the exact ones', order.join(' | ') === 'UA Probe | UA Empfang | UA Konzert', order.join(' | '));
+    // „vorläufig" is the event's own flag, beside the time's: one never sets the other.
+    const unsure = await ok('PATCH', `/events/${guess.id}`, { tentative: 1 });
+    check('„vorläufig" is stored apart from „ca."', unsure.tentative === 1 && unsure.time_approx === 1, JSON.stringify(unsure));
+    const sure = await ok('PATCH', `/events/${guess.id}`, { tentative: 0 });
+    check('…and cleared apart from it', sure.tentative === 0 && sure.time_approx === 1, JSON.stringify(sure));
   }
 
   // ------------------------------------------------------------------ settings (SDL-06)

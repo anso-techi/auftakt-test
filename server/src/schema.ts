@@ -151,9 +151,11 @@ CREATE TABLE IF NOT EXISTS events (
   updated_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
   deleted_at  TEXT,
   del_batch   INTEGER REFERENCES trash_batches(id),
-  -- 1: the clock time is a guess („ca. 19:00"); it still sorts like the exact time. Last, because
-  -- an older file gains it by ALTER TABLE (ensureEventTimeApprox), which can only append.
-  time_approx INTEGER NOT NULL DEFAULT 0
+  -- Last, because an older file gains them by ALTER TABLE (ensureEventColumns), which only appends.
+  -- 1: the clock time is a guess („ca. 19:00"); it still sorts like the exact time.
+  time_approx INTEGER NOT NULL DEFAULT 0,
+  -- 1: „vorläufig", the event is not confirmed yet; drawn yellow. Undated is „offen" without it.
+  tentative   INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_events_page  ON events(page_id, bereich_key);
 CREATE INDEX IF NOT EXISTS idx_events_start ON events(start_at);

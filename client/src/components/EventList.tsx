@@ -4,7 +4,7 @@ import { EventEditor, type ItemTarget } from './EventEditor';
 import { api } from '../api/client';
 import type { CustomColumnOption, EventItem, ID, UpcomingEvent } from '../api/types';
 import { contrastText } from '../lib/colors';
-import { approxPrefix, formatEventWhen, parseLocal, weekdayShort } from '../lib/dates';
+import { approxPrefix, formatEventWhen, isTentative, parseLocal, timeOpen, weekdayShort } from '../lib/dates';
 import { useFitCount } from '../lib/fitCount';
 import { Markdown } from './Markdown';
 import { CopyIcon, PencilIcon, TrashIcon } from './icons';
@@ -18,7 +18,8 @@ const PREVIEW_ROWS = 8;
 
 /**
  * A row's second line — the date itself stands in the left column: the time, or the whole span
- * of a multi-day or overnight event, or nothing for a single all-day date.
+ * of a multi-day or overnight event, or nothing for a single all-day date („Uhrzeit ?" when that
+ * date is „vorläufig").
  */
 function whenDetail(ev: UpcomingEvent): string {
   const s = parseLocal(ev.start_at);
@@ -26,7 +27,7 @@ function whenDetail(ev: UpcomingEvent): string {
   const e = parseLocal(ev.end_at);
   const sameDay = !e || (s.y === e.y && s.mo === e.mo && s.d === e.d);
   if (!sameDay) return formatEventWhen(ev);
-  if (ev.all_day === 1) return '';
+  if (ev.all_day === 1) return timeOpen(ev) ? 'Uhrzeit ?' : '';
   const hm = (p: { h: number; mi: number }) => `${String(p.h).padStart(2, '0')}:${String(p.mi).padStart(2, '0')}`;
   const ca = approxPrefix(ev);
   return e ? `${ca}${hm(s)}–${hm(e)} Uhr` : `${ca}${hm(s)} Uhr`;
@@ -92,11 +93,20 @@ export function EventList({
     const bg = opt?.color ?? '#f1f5f9';
     const start = parseLocal(ev.start_at);
     const detail = whenDetail(ev);
+    // Unsure events stand out as dashed boxes, as in the customer's sketch: „vorläufig" yellow,
+    // „Datum offen" grey. A fixed event stays a plain row, so existing lists look as before.
+    const tentative = !!start && isTentative(ev);
+    const look = !start
+      ? 'my-1 rounded-xl border-2 border-dashed border-neutral-400 bg-neutral-50 px-2'
+      : tentative
+        ? 'my-1 rounded-xl border-2 border-dashed border-amber-700 bg-amber-50 px-2'
+        : '';
     return (
       <li
         key={ev.id}
-        className={`group relative flex items-start gap-2 py-2 ${mine && drag.isDragging(ev.id) ? 'opacity-40' : ''}`}
+        className={`group relative flex items-start gap-2 py-2 ${look} ${mine && drag.isDragging(ev.id) ? 'opacity-40' : ''}`}
         data-event={ev.id}
+        data-tentative={tentative || undefined}
         {...(mine ? drag.itemProps(ev.id) : {})}
       >
         {mine ? (
@@ -132,6 +142,11 @@ export function EventList({
               {opt?.label ?? ev.type}
             </span>
             <span className="min-w-0 text-sm font-medium text-neutral-800">{ev.title}</span>
+            {tentative && (
+              <span className="shrink-0 rounded-full bg-amber-100 px-1.5 py-px text-[10px] font-semibold text-amber-800">
+                vorläufig
+              </span>
+            )}
             {!mine && pageChip?.(ev.page_id)}
           </div>
           {(detail || ev.location) && (

@@ -4229,23 +4229,33 @@ with a circle, set the comment small and grey under the title, and folded the do
   showed only on hover was tried and dropped: even invisible it kept its width, so titles wrapped a
   line earlier.
 
-## „ca. 19:00": an approximate time is a flag beside the clock time, not a time of day (2026-12-17)
+## Unsure events: „vorläufig" and „ca. 19:00" are two flags, not a status list or a time of day (2026-12-17)
 
-Asked for by the customer: an evening event whose exact time is not known yet should still sit
-among the other events of that day. Left without a time it is all-day, and all-day sorts first.
+Asked for by the customer, from a sketch of a „Ablaufplan": unconfirmed events drawn yellow and
+dashed, and an evening event whose time is not known yet still sitting among that day's events.
+Left without a time it is all-day, and all-day sorts first.
 
-- **A flag, not „morgens / mittags / abends".** A time of day was offered and not taken: it needs
+- **Two flags, `tentative` and `time_approx`, set separately.** The sketch's three states
+  („fest", „vorläufig", „offen – Datum fehlt") need one stored bit: „offen" is the empty date the
+  app already had. Whether a time is a guess and whether the event is confirmed are different
+  questions, so neither sets the other (the customer's choice): an Aftershow-Set can be confirmed
+  and still „ca. 23:00".
+- **A fixed event looks as it did.** The sketch's green „fest" pill on every row was offered and
+  declined; only the unsure ones stand out, so lists the customer already has do not change. The
+  undated rows do: they gain the sketch's grey dashed box.
+- **„Uhrzeit ?" is all-day plus „vorläufig", not a fourth shape of `start_at`.** It sorts first on
+  its day like any all-day event; giving it a place among the times is what „ca." is for.
+- **„ca." is not „morgens / mittags / abends".** A time of day was offered and not taken: it needs
   an order of its own against the clock times (where does „abends" go next to 18:30?), and every
-  reader of `start_at` would have to learn a fourth shape. „ungefähr" keeps `start_at` exactly as
-  it is, so every list, the roll-ups and the search sort the event by the time typed, and only the
-  display adds „ca.".
+  reader of `start_at` would have to learn it. „ungefähr" keeps `start_at` as it is, so every list,
+  the roll-ups and the search sort by the time typed, and only the display adds „ca.".
 - **Not a return of the checkboxes WP-40 removed** („The event dialog derives its mode"). Those
-  stated something the boxes already said. Whether a time is a guess is not in the boxes, and the
-  flag cannot disagree with them: `withTimeApprox` stores 0 for an all-day or undated event, and
-  the dialog shows the box disabled and unticked until there is a clock time.
-- **One box, on Beginn.** „ca. 19:00–21:00" qualifies the whole event; a second box for the end
-  would be a distinction no list could show.
-- **No `SCHEMA_VERSION` bump.** The column is added by an idempotent step (`ensureEventTimeApprox`),
-  and an older build does not misread the shape: it ignores the column and shows the time without
-  „ca.". The one thing an older build then cannot do is move or copy an event into a season this
-  build has never opened: its row copy carries the column, and that season lacks it.
+  stated something the boxes already said; neither flag is in the boxes. `time_approx` still cannot
+  disagree with them: `withTimeApprox` stores 0 without a clock time, and the box is disabled and
+  unticked until there is one. „Stand" is two buttons, so „fest" reads as a choice.
+- **Not built from the sketch**: „Fehlt noch" with a name, „Rückfrage als Aufgabe", the „Nur
+  unsichere" switch and the calendar-week headings. Each is its own change if it is wanted.
+- **No `SCHEMA_VERSION` bump.** The columns are added by an idempotent step (`ensureEventColumns`),
+  and an older build does not misread the shape: it ignores both and shows a fixed event with an
+  exact time. The one thing an older build then cannot do is move or copy an event into a season
+  this build has never opened: its row copy carries the columns, and that season lacks them.
