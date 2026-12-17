@@ -64,6 +64,21 @@ export interface EventLike {
   end_at?: string | null;
   all_day?: number | boolean;
   time_approx?: number | boolean;
+  tentative?: number | boolean;
+}
+
+/** „vorläufig": the event is not confirmed yet. */
+export function isTentative(ev: EventLike): boolean {
+  return ev.tentative === 1 || ev.tentative === true;
+}
+
+/**
+ * „Uhrzeit ?": a „vorläufig" event with a date and no clock time. Stored as all-day, not as a shape
+ * of its own, so it sorts first on its day as an all-day event does; a fixed one reads „ganztägig".
+ */
+export function timeOpen(ev: EventLike): boolean {
+  const s = parseLocal(ev.start_at);
+  return !!s && !s.hasTime && isTentative(ev);
 }
 
 /**

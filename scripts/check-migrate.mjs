@@ -633,22 +633,29 @@ console.log('\n── 8. Versions');
   db.close();
 }
 {
-  // A generation-2 file from before `events.time_approx`: the column is dropped by hand, since no
-  // build that wrote that shape is kept around. The next open adds it back, the row unchanged.
+  // A generation-2 file from before `events.time_approx` and `events.tentative`: the columns are
+  // dropped by hand, since no build that wrote that shape is kept around. The next open adds them
+  // back, the row unchanged.
   const file = join(tmp, 'pre-approx.db');
   const db = lib.openDb(file);
   db2.initDb(db, true);
   const rootId = one(db, 'SELECT id FROM pages WHERE parent_id IS NULL').id;
   db.prepare("INSERT INTO events (page_id, type, title, start_at, all_day) VALUES (?, 'Termin', 'Vorher', '2026-09-04T19:30', 0)").run(rootId);
+  db.exec('ALTER TABLE events DROP COLUMN tentative');
   db.exec('ALTER TABLE events DROP COLUMN time_approx');
   db.close();
   const again = openV2(file);
   const ev = one(again.db, "SELECT * FROM events WHERE title = 'Vorher'");
-  check('an older generation-2 file gains events.time_approx, 0 for its rows, stamp unchanged',
-    ev?.time_approx === 0 && ev?.start_at === '2026-09-04T19:30' && n(again.db, 'SELECT user_version AS n FROM pragma_user_version') === 2, json(ev));
+  check('an older generation-2 file gains events.time_approx and .tentative, 0 for its rows, stamp unchanged',
+    ev?.time_approx === 0 && ev?.tentative === 0 && ev?.start_at === '2026-09-04T19:30' && n(again.db, 'SELECT user_version AS n FROM pragma_user_version') === 2, json(ev));
+  const order = (d) => rows(d, 'PRAGMA table_info(events)').map((c) => c.name).join(',');
+  const fresh = lib.openDb(join(tmp, 'fresh-events.db'));
+  db2.initDb(fresh, true);
+  check('…in the column order a fresh file has', order(again.db) === order(fresh), `${order(again.db)} / ${order(fresh)}`);
+  fresh.close();
   again.db.close();
   const third = openV2(file);
-  check('…and the next open leaves it alone', rows(third.db, 'PRAGMA table_info(events)').filter((c) => c.name === 'time_approx').length === 1);
+  check('…and the next open leaves them alone', rows(third.db, 'PRAGMA table_info(events)').filter((c) => c.name === 'time_approx' || c.name === 'tentative').length === 2);
   third.db.close();
 }
 

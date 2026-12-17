@@ -55,6 +55,7 @@ export function EventEditor({
     notes: event?.notes ?? '',
     when: fieldsFromEvent(event),
     approx: !!event?.time_approx,
+    tentative: !!event?.tentative,
   }));
 
   const [type, setType] = useState(initial.type);
@@ -67,6 +68,7 @@ export function EventEditor({
   // „ungefähr" keeps its tick while the time box is empty, so a time typed back brings the „ca."
   // back; what is stored is derived (`withTimeApprox`).
   const [approx, setApprox] = useState(initial.approx);
+  const [tentative, setTentative] = useState(initial.tentative);
   const [busy, setBusy] = useState(false);
   const [titleTouched, setTitleTouched] = useState(false);
   /**
@@ -115,6 +117,7 @@ export function EventEditor({
     location !== initial.location ||
     notes !== initial.notes ||
     approx !== initial.approx ||
+    tentative !== initial.tentative ||
     timesTouched;
 
   // The date columns as „Speichern" would write them — also what the summary below the
@@ -150,6 +153,7 @@ export function EventEditor({
       type,
       title: title.trim(),
       ...when,
+      tentative: tentative ? 1 : 0,
       location: location.trim() === '' ? null : location,
       notes: notes.trim() === '' ? null : notes,
     };
@@ -272,7 +276,7 @@ export function EventEditor({
               {!when.start_at
                 ? 'Datum offen — der Termin erscheint ganz oben in der Liste.'
                 : when.all_day
-                  ? `Ganztägig · ${formatEventWhen(when)}`
+                  ? `${tentative ? 'Uhrzeit noch offen' : 'Ganztägig'} · ${formatEventWhen(when)}`
                   : formatEventWhen(when)}
             </p>
           )}
@@ -288,6 +292,42 @@ export function EventEditor({
             >
               Datum offen
             </button>
+          )}
+        </div>
+
+        {/* „vorläufig" is the whole event, not its time: a confirmed event can still be „ca. 23:00",
+            and an unconfirmed one can have an exact time. Two buttons, so „fest" reads as a
+            choice and not as the absence of a tick. */}
+        <div className="col-span-2 flex flex-wrap items-center gap-2" role="group" aria-label="Stand">
+          <span className="text-xs font-medium text-neutral-500">Stand</span>
+          {(
+            [
+              { on: false, label: 'fest' },
+              { on: true, label: 'vorläufig' },
+            ] as const
+          ).map((o) => (
+            <button
+              key={o.label}
+              type="button"
+              aria-pressed={tentative === o.on}
+              onClick={() => setTentative(o.on)}
+              className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                tentative === o.on
+                  ? o.on
+                    ? 'border-2 border-dashed border-amber-700 bg-amber-50 text-amber-800'
+                    : 'border-2 border-neutral-800 bg-neutral-800 text-white'
+                  : 'border-2 border-neutral-200 bg-white text-neutral-600 hover:border-neutral-400'
+              }`}
+            >
+              {o.label}
+            </button>
+          ))}
+          {tentative && (
+            <span className="text-xs text-neutral-500">
+              {fields.startDate && !fields.startTime
+                ? 'Gelb markiert, mit „Uhrzeit ?“ in der Liste.'
+                : 'Gelb markiert in der Liste.'}
+            </span>
           )}
         </div>
 

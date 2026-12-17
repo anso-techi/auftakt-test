@@ -9,7 +9,7 @@ import {
   withTimeApprox,
   type EventFields,
 } from './eventTime';
-import { approxPrefix, formatEventWhen } from './dates';
+import { approxPrefix, formatEventWhen, isTentative, timeOpen } from './dates';
 
 /**
  * WP-40 replaced the event dialog's two checkboxes with four date/time boxes, so the event's mode
@@ -400,5 +400,27 @@ describe('„ca." in formatEventWhen', () => {
     const ev = at('2026-09-04T19:30', '2026-09-04T21:15');
     const saved = withTimeApprox(whenFromFields(fieldsFromEvent(ev)), !!ev.time_approx);
     expect(formatEventWhen(saved)).toBe(formatEventWhen(ev));
+  });
+});
+
+describe('„vorläufig" and „Uhrzeit ?"', () => {
+  it('reads the flag as stored, number or boolean', () => {
+    expect(isTentative({ start_at: '2026-09-04', tentative: 1 })).toBe(true);
+    expect(isTentative({ start_at: '2026-09-04', tentative: true })).toBe(true);
+    expect(isTentative({ start_at: '2026-09-04', tentative: 0 })).toBe(false);
+    expect(isTentative({ start_at: '2026-09-04' })).toBe(false);
+  });
+
+  it('is „Uhrzeit ?" only for a dated, unconfirmed event without a clock time', () => {
+    expect(timeOpen({ start_at: '2026-09-04', all_day: 1, tentative: 1 })).toBe(true);
+    // A fixed all-day event is „ganztägig", not a missing time.
+    expect(timeOpen({ start_at: '2026-09-04', all_day: 1, tentative: 0 })).toBe(false);
+    expect(timeOpen({ start_at: '2026-09-04T19:30', all_day: 0, tentative: 1 })).toBe(false);
+    // Undated is „Datum offen", whatever the flag says.
+    expect(timeOpen({ start_at: null, tentative: 1 })).toBe(false);
+  });
+
+  it('leaves the time text alone: „vorläufig" is drawn, not written into the time', () => {
+    expect(formatEventWhen({ start_at: '2026-09-04T19:30', end_at: null, all_day: 0, tentative: 1 })).toBe('04.09.2026, 19:30');
   });
 });
