@@ -77,6 +77,7 @@ here.
 | `moves.mjs` | BJ–BN | moving items, Bereiche and pages inside a season, and references |
 | `transfer.mjs` | BO–BR | „Neue Saison" and every move or copy into another season |
 | `trash.mjs` | BS–BT | the Papierkorb by batch: the list, restore and purge |
+| `groups.mjs` | BU | „Gruppieren nach" in the task table: the headings, the grouping column out of the rows, a subtask with its parent and its own value beside its title, a drop that sets the category, the circle and „Erledigt", a hidden column, „Kommentar hinzufügen" on a second row |
 
 **The second committed gate is `npm run check:boot`** (WP-61c) — the boot gesture exists only in a
 built bundle, which is the one surface `check:browser` deliberately cannot reach, so this one
@@ -1297,6 +1298,12 @@ in `scripts/check-browser/browser.mjs`; call the helper rather than re-deriving 
   `stack.mjs` resolves an `origin`. The page menu is `openPageMenu(page)` (the page bar's ⋯) or
   `openPageMenu(page, id)` (a right-click on the tree row); the Bereich ⋯ is
   `openBereichMenu(page, key)`, which enters edit mode first.
+- **`gotoPage` is true before the page's task list has rendered.** It waits for `[data-page]`,
+  and the tasks arrive a query later, so a count of folded „Erledigt" headings taken right then is
+  0. `unfoldDone` waits for the list first (`tbody[data-group-id]` or `tbody[data-done-section]`).
+  Without that, BP's ⇄ copy of done task 29 went red on the v0.15.0 tag run while green twice on
+  the same code. Reproduced by delaying `/api/tasks` 1.5 s with `page.route`: nothing opened,
+  row 29 absent — and with the wait, opened even at 3 s.
 
 ### The page model (AY–BN)
 
